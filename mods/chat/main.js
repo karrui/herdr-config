@@ -2754,7 +2754,7 @@ export default class Chat extends View {
       // Which of the strip's controls the press was on (rows take no handlers: strips.js hit()).
       const c = strips.hit(row.s, this.press?.x, strips.innerOf(this.edges()), this.cardW);
       if (row.ask) row.owner?.pressed(row.ask);
-      if (c?.kind === "input") (c.state ?? null)?.focus();
+      if (c?.kind === "input" && !c.fn) (c.state ?? null)?.focus();
       else c?.fn?.(cx);
     }
     else if (row.kind === "filelink") this.openLink(row.file, cx);

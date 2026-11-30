@@ -1,5 +1,5 @@
 // The card that answers what Claude asks through the PermissionRequest hook (asks.js): a
-// permission or a plan (Allow / Deny), or questions (AskUserQuestion: steps, options, "Other…",
+// permission or a plan (Allow / Deny), or questions (AskUserQuestion: steps, options, "Other",
 // "Chat about this", one Submit). The chat shows it in the conversation where it was asked, as
 // strips of the timeline (strips.js). The host does the rest: host.reply(ask, text, cx) sends
 // the hook its answer, host.toTerminal(ask, cx) shows the agent's terminal,
@@ -164,19 +164,22 @@ export class AskCards {
     else { q.picks[i] = new Set([k]); q.other[i] = null; if (n > 1 && i < n - 1) q.step = i + 1; else if (n > 1) q.step = n; }
   }
 
-  // "Other…": its box, made here (never in render), then the keyboard in it.
+  // "Other": chosen, and its box (made here, never in render) takes the keys. Writing in the
+  // box chooses it too; its words go only while it is the choice.
   openOther(ask, i, cx) {
     if (ask.words.questions[i].strict) return;
-    const q = this.state(ask);
-    q.other[i] = q.other[i] ?? "";
-    if (!ask.words.questions[i].multi) q.picks[i] = new Set();
-    if (!q.boxes[i]) { q.boxes[i] = InputState.new({ placeholder: "Your answer" }); q.boxes[i].on("change", (_e, cx) => cx.notify()); }
+    const q = this.state(ask), choose = () => {
+      q.other[i] = q.other[i] ?? "";
+      if (!ask.words.questions[i].multi) q.picks[i] = new Set();
+    };
+    choose();
+    if (!q.boxes[i]) { q.boxes[i] = InputState.new({ placeholder: "Your answer" }); q.boxes[i].on("change", (_e, cx) => { choose(); cx.notify(); }); }
     const box = q.boxes[i];
     cx.timer.after(0, () => box.focus());
   }
 
   // One card for the whole ask: steps when there are several questions (and a last one to
-  // check the answers), options as rows (one, or several), "Other…" to write one, "Chat about
+  // check the answers), options as rows (one, or several), "Other" to write one, "Chat about
   // this" to talk instead; one Submit. Arrows or Tab move between steps, digits pick.
   questions(ask, opts) {
     const w = ask.words, q = this.state(ask), id = ask.id;
@@ -201,9 +204,10 @@ export class AskCards {
       if (qq.multi) out.push({ key: `multi${step}`, kind: "text", tone: "dim", gap: 2, text: "Pick any that apply." });
       qq.options.forEach((o, k) => out.push({ key: `q${step}-${k}`, kind: "option", gap: k ? 2 : 6, on: q.picks[step].has(k), multi: qq.multi,
         label: qq.strict ? o.label : o.name, desc: o.description, tag: o.recommended ? "Recommended" : null, fn: () => this.pick(ask, step, k) }));
-      if (!qq.strict) out.push({ key: `q${step}-other`, kind: "option", gap: 2, on: q.other[step] !== null, multi: qq.multi, label: "Other…", fn: (cx) => this.openOther(ask, step, cx) });
-      if (q.other[step] !== null) out.push({ key: `q${step}-box`, kind: "input", gap: 2, indent: 32, state: q.boxes[step] ?? null, placeholder: "Your answer" });
-      if (!qq.strict) out.push({ key: `q${step}-chat`, kind: "option", gap: 2, label: "Chat about this", desc: ask.req?.async ? "Or choose Other to write your answer." : "Or type your answer below.",
+      // "Other" with its box always under it: no need to find out that choosing it opens one.
+      if (!qq.strict) out.push({ key: `q${step}-other`, kind: "option", gap: 2, on: q.other[step] !== null, multi: qq.multi, label: "Other", fn: (cx) => this.openOther(ask, step, cx) },
+        { key: `q${step}-box`, kind: "input", gap: 2, indent: 32, state: q.boxes[step] ?? null, placeholder: "Your answer", fn: (cx) => this.openOther(ask, step, cx) });
+      if (!qq.strict) out.push({ key: `q${step}-chat`, kind: "option", gap: 2, label: "Chat about this", desc: ask.req?.async ? "Or write your answer under Other." : "Or type your answer below.",
         fn: (cx) => { this.drop(ask); this.host.reply(ask, chatAbout(), cx); this.host.chatAbout(ask, cx); } });
       if (many && step < n - 1) out.push({ key: `next${step}`, kind: "controls", align: "end", gap: 4, ctls: [{ id: `q-next-${id}-${step}`, label: "Next", look: "plain", fn: () => this.go(ask, step + 1) }] });
     }

@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 // herdr's exec takes an argv list and never goes through a shell.
-import { run, openOverlay, theme, window, shared, layout, settings, home, hc, nextCommand, notify, focused } from "herdr";
+import { run, openOverlay, theme, window, shared, layout, settings, home, nextCommand, focused } from "herdr";
 import { spaces, panes, terminals, inRender } from "./live.js";
 import { KEY_CHANGED, LINKS, linearLocation, readKey, findTicket } from "./linear-resolve.js";
 import { chatAgents, tabStatus } from "./parked.js";
@@ -29,44 +29,46 @@ export default class Tabs extends View {
     cx.timer.every(15000, (cx) => { if (window()?.active) this.countResources(cx, true); });
     cx.timer.every(10000, (cx) => { if (window()?.active) this.countChanges(cx, true); });
     cx.timer.every(300000, (cx) => { if (window()?.active) this.findLinear(cx, true); });
-    // "tabs-sandbox.close" in keys.json (cmd-w).
+    // "tabs-sandbox.close" in keys.json (cmd-w); "tabs-sandbox.closeConfirmed" from its dialog.
     cx.spawn(async (cx) => {
       for (;;) {
-        if (String(await nextCommand()).split(".").pop() === "close") this.closeKey();
+        const c = String(await nextCommand()).split(".").pop();
+        if (c === "close") this.closeKey();
+        else if (c === "closeConfirmed") this.closeNow();
         cx.notify();
       }
     });
   }
 
-  // cmd-w closes the focused pane when others share its tab, else the tab. It doesn't end
-  // agents: their panes close but the agents are parked, still running with no pane, labeled
-  // with their space so the + menu's Resume a session (mods/resume) can give them a tab again.
-  // Other tabs close as the × does. A space's last tab gets a shell beside it first, so
-  // parking never leaves the space empty, which closes it.
+  // cmd-w closes the focused pane when others share its tab, else the tab, as the × does. If
+  // that ends an agent (in its pane, or behind a chat pane) it asks first. A worktree space's
+  // last tab skips that: its own close dialog asks, and says the agents stop.
   closeKey() {
     const space = spaces().find((s) => s.active), tab = space?.tabs?.find((c) => c.active);
     if (!tab) return;
     const here = panes().filter((p) => p.tab === tab.id), now = here.find((p) => p.pane === focused()?.pane);
-    if (here.length > 1 && now) return this.park([now], space);
-    if (!here.some((p) => p.terminal && p.program?.agent) && !chatAgents().some((a) => a.tab === tab.id)) return this.closeTab(tab, space);
-    if (space.tabs.length === 1) run("tab.new", { space: space.id });
-    this.park(here, space);
+    const list = here.length > 1 && now ? [now] : here;
+    const names = [...list.filter((p) => p.terminal && p.program?.agent).map((p) => p.program.name),
+      ...chatAgents().filter((a) => list.some((p) => p.pane === a.pane)).map((a) => a.program?.name ?? "agent")];
+    if (!names.length) return list === here ? this.closeTab(tab, space) : run("pane.close", { pane: now.pane });
+    if (list === here && this.worktreeClose(space)) return this.closeTab(tab, space);
+    this.closing = { tab: tab.id, panes: list.map((p) => p.pane) };
+    openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 170, props: {
+      title: `Close ${names.length === 1 ? names[0] : `${names.length} agents`}?`,
+      detail: `This ends ${names.length === 1 ? "the agent" : "them"}. + → Resume a session can pick the conversation up again.`,
+      command: { name: "tabs-sandbox.closeConfirmed" } } });
   }
 
-  // Closes `list` (panes), parking the agents in it.
-  park(list, space) {
-    const agents = list.filter((p) => p.terminal && p.program?.agent);
-    // Agents in Chat mode are parked behind their chat pane already: they only change labels.
-    const chats = chatAgents().filter((a) => list.some((p) => p.pane === a.pane));
-    for (const p of agents) {
-      hc(["label", p.terminal, `parked.space=${space.id}`]);
-      run("terminal.park", { terminal: p.terminal });
-    }
-    for (const a of chats) hc(["label", a.address, `parked.space=${space.id}`, "herdr.chat="]);
-    for (const p of list.filter((p) => !agents.includes(p))) run("pane.close", { pane: p.pane });
-    const names = [...agents.map((p) => p.program.name), ...chats.map((a) => a.program?.name ?? "agent")];
-    if (names.length) notify({ title: `Parked ${names.length === 1 ? names[0] : `${names.length} agents`}`,
-      body: "Still running. + \u2192 Resume a session gives it a tab again.", level: "info" });
+  // The close cmd-w asked about: chat-mode agents have no pane of their own, so they're ended
+  // here (as the pane header's × does); closing the panes or tab ends the rest.
+  closeNow() {
+    const c = this.closing;
+    this.closing = null;
+    const tab = c && spaces().flatMap((s) => s.tabs ?? []).find((t) => t.id === c.tab);
+    if (!tab) return;
+    for (const a of chatAgents()) if (c.panes.includes(a.pane)) run("terminal.kill", { terminal: a.address });
+    if (panes().filter((p) => p.tab === c.tab).every((p) => c.panes.includes(p.pane))) run("tab.close", { id: c.tab, confirmed: true });
+    else for (const pane of c.panes) run("pane.close", { pane });
   }
 
   // One look at a time per answer; asked for again meanwhile, it looks once more after.
@@ -136,11 +138,15 @@ export default class Tabs extends View {
 
   // A worktree space's last tab closes the space through the worktree dialog, so the
   // repo's teardown runs before it goes (worktree-hooks); any other tab as usual.
-  closeTab(c, space) {
+  // Closing `space`'s last tab here opens the worktree close dialog (closeTab()).
+  worktreeClose(space) {
     const at = this.spaceFolder();
-    const worktree = space && (space.tabs ?? []).length === 1 && at?.space.id === space.id
-      && (space.machine ? /\/\.herdr\/worktrees\//.test(at.folder) : at.folder.startsWith(`${home()}/.herdr/worktrees/`));
-    if (worktree) openOverlay({ mod: "worktree-hooks", kind: "dialog", width: 440, height: 260, props: { space: space.id, action: "close" } });
+    return Boolean(space && (space.tabs ?? []).length === 1 && at?.space.id === space.id
+      && (space.machine ? /\/\.herdr\/worktrees\//.test(at.folder) : at.folder.startsWith(`${home()}/.herdr/worktrees/`)));
+  }
+
+  closeTab(c, space) {
+    if (this.worktreeClose(space)) openOverlay({ mod: "worktree-hooks", kind: "dialog", width: 440, height: 260, props: { space: space.id, action: "close" } });
     else run("tab.close", { id: c.id });
   }
 

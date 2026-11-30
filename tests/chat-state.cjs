@@ -756,3 +756,13 @@ test('chat.subagents keeps no helper reports, nor the prompts of finished helper
   assert.deepEqual(JSON.parse(JSON.stringify(a)), { id: 'a', status: 'completed', children: [{ id: 'b', status: 'running', prompt: 'Dig' }] });
   assert.deepEqual(JSON.parse(JSON.stringify(store['chat.helperState'])), { t1: 'working' });
 });
+
+test('a tool result that only quotes the chat-instead denial is not your message', () => {
+  const conv = new Conversation('claude');
+  const line = (is_error, content) => ({ type: 'user', isSidechain: false, timestamp: '2026-11-26T04:00:00Z',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', is_error, content }] } });
+  conv.claude(line(false, "deny(`The person didn't use the card and wrote in the chat instead: ${text}`), cx);\n  }"), 0);
+  assert.equal(conv.items.filter((x) => x.kind === 'user').length, 0);
+  conv.claude(line(true, "The person didn't use the card and wrote in the chat instead: use the admin role"), 1);
+  assert.equal(JSON.stringify(conv.items.filter((x) => x.kind === 'user').map((x) => x.text)), '["use the admin role"]');
+});

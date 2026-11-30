@@ -788,8 +788,11 @@ export class Conversation {
       // Its question got an answer: picked, written, or words from the chat (not dismissed).
       const q = this.questions.get(String(b.tool_use_id ?? ""));
       if (q) q.closed = "answered";
+      // Words from the chat come back as the card's denial (cards.js replyWith), an error: a
+      // file or command output that only quotes that line isn't one.
+      if (b.is_error !== true) continue;
       const c = typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((x) => x?.text ?? "").join("\n") : "";
-      const m = /wrote in the chat instead: ([\s\S]*)$/.exec(c);
+      const m = /The person didn't use the card and wrote in the chat instead: ([\s\S]*)$/.exec(c);
       if (m && m[1].trim()) said.push(m[1].trim());
     }
     if (said.length) { this.waiting = false; this.push({ kind: "user", id: `ua${off}`, text: said.join("\n\n"), at, answer: true }); }

@@ -113,7 +113,25 @@ serve() {
       start="$(cd "$start" && pwd -P)"
       writable "$start" || { no "$start isn't a folder you can write, so a program can't start there"; return; }
       hc run ${opts[@]+"${opts[@]}"} --cwd "$start" -- "$app/agent/launch" --sandbox "${prog[@]}" ;;
-    *) no "hc ${sub:-(no command)} isn't available: it would run or reach outside. Use ls, run, send, read, wait, keys, interrupt, get, kill, rm." ;;
+    # agent/space from inside: a new space, its agent sandboxed (space always starts it so).
+    space)
+      start="$cwd" prog=() i=1
+      while [ $i -lt ${#args[@]} ]; do
+        case "${args[$i]}" in
+          --name) opts+=(--name "${args[$((i + 1))]:-}"); i=$((i + 1)) ;;
+          --cwd) start="${args[$((i + 1))]:-}"; i=$((i + 1)) ;;
+          -*) no "space ${args[$i]} isn't an option: --name, --cwd"; return ;;
+          *) prog=("${args[@]:$i}"); break ;;
+        esac
+        i=$((i + 1))
+      done
+      [ ${#prog[@]} -gt 0 ] || { no "space needs a program: claude or codex"; return; }
+      [[ "$start" == /* ]] || start="$cwd/$start"
+      [ -d "$start" ] || { no "no such folder: $start"; return; }
+      start="$(cd "$start" && pwd -P)"
+      writable "$start" || { no "$start isn't a folder you can write, so a program can't start there"; return; }
+      env -u HERDR_SANDBOX -u HERDR_HC_SPOOL "$app/agent/space" ${opts[@]+"${opts[@]}"} --cwd "$start" "${prog[@]}" ;;
+    *) no "hc ${sub:-(no command)} isn't available: it would run or reach outside. Use ls, run, space, send, read, wait, keys, interrupt, get, kill, rm." ;;
   esac
 }
 

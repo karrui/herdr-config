@@ -13,6 +13,9 @@ To have another CLI agent (Codex, Claude Code) do part of the work, start it as 
 It runs in its own terminal under yours, which Herdr lists with its status and the user can open as a chat.
 End the brief with where to write its result, `hc wait <t>` (again while it says `working`), then read that file; follow up with `hc send <t>`, and `hc kill <t>` then `hc rm <t>` once it's done.
 
+When the user asks for a new session (a new Herdr session, space or chat), it isn't a helper: open it in a space of its own with `~/.config/herdr-app/agent/space --name "<short name>" --cwd <folder> claude "<brief>"` (or `codex`), sandboxed or not.
+The user works with it from there, as with one started from Herdr's + menu, so don't wait on it or end it; tell them its space's name.
+
 ## Linear
 
 Herdr's Linear panel shows the ticket for the branch you're on.

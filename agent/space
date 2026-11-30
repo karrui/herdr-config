@@ -1,0 +1,23 @@
+#!/bin/bash
+# Opens a new Herdr space running an agent, as the + menu does: a session of its own the
+# user works in, not a helper under the agent that asked (hc run makes those).
+# Claude Code and Codex open as a chat, sandboxed like the + menu's defaults.
+# usage: space [--name <space name>] [--cwd <folder>] claude|codex [args...]
+# In the sandbox herdr-app is out of reach: the broker (sandbox/hc-broker) runs this outside.
+set -euo pipefail
+[ -z "${HERDR_SANDBOX:-}" ] || exec hc space "$@"
+dir="$(cd "$(dirname "$0")" && pwd)"
+name="" cwd="$PWD"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --name) name="${2:-}"; shift 2 ;;
+    --cwd) cwd="${2:-}"; shift 2 ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] || { echo "usage: space [--name <name>] [--cwd <folder>] claude|codex [args...]" >&2; exit 2; }
+cwd="$(cd "$cwd" && pwd -P)"
+argv=("$dir/launch" --sandbox "$@")
+# The chat swaps in from this label, set before the agent starts (mods/new-menu-sandbox).
+case "$1" in claude|codex) argv=(sh -c 'hc label "$HC_TERMINAL_ID" chat.start=1 >/dev/null 2>&1; exec "$@"' sh "${argv[@]}") ;; esac
+herdr-app do space.new --folder "$cwd" ${name:+--name "$name"} --argv "$(jq -nc '$ARGS.positional' --args -- "${argv[@]}")"

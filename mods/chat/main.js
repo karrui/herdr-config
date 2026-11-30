@@ -2937,6 +2937,9 @@ export default class Chat extends View {
       }
     }
     if (key !== `lineage:${this.machine ?? "local"}:${this.kind}:${this.own()}`) return;
+    // As the Agents sidebar counts them: a helper terminal is at work only while it is live. One
+    // this computer no longer has was killed or removed mid-turn, and its log never says it ended.
+    for (const h of terminalNodes.values()) if (!h.terminal.includes("/") && !core.some(k => k.address === h.terminal) && active(h.status)) h.status = "stopped";
     for (const [id, h] of all) if (h.terminal) all.delete(id);
     for (const h of terminalNodes.values()) {
       const parent = terminalNodes.get(h.parentTerminal);

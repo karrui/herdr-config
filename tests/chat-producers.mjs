@@ -393,3 +393,18 @@ test("MCP permission cards preserve exact enum values and fence invalid answers 
   const count = sent.length; tap.answer([...tap.pending.keys()][0], null);
   assert.equal(sent.length, count, "terminal handoff sends no server answer");
 });
+
+test("a Claude helper cut off by a session end is stopped, unless it ran again after", async t => {
+  for (const resumed of [false, true]) {
+    const folder = temp(t), root = path.join(folder, "session.jsonl"), dir = path.join(folder, "session/subagents");
+    fs.mkdirSync(dir, { recursive: true });
+    const line = o => JSON.stringify(o) + "\n";
+    const work = at => line({ type: "assistant", timestamp: at, message: { model: "claude-opus-5-5", content: [{ type: "text", text: "working" }] } });
+    fs.writeFileSync(root, line({ type: "assistant", timestamp: "2026-01-01T00:00:00Z", message: { role: "assistant", content: [{ type: "tool_use", id: "call1", name: "Agent", input: {} }] } })
+      + line({ type: "user", timestamp: "2026-01-01T00:02:00Z", message: { role: "user", content: "<task-notification>\n<task-id>abc</task-id>\n<status>stopped</status>\n</task-notification>" } }));
+    fs.writeFileSync(path.join(dir, "agent-abc.meta.json"), JSON.stringify({ toolUseId: "call1", description: "Throttle" }));
+    fs.writeFileSync(path.join(dir, "agent-abc.jsonl"), work("2026-01-01T00:01:00Z") + (resumed ? work("2026-01-01T00:03:00Z") : ""));
+    const [child] = await children(root, "claude", []);
+    assert.equal(child.status, resumed ? "running" : "stopped");
+  }
+});

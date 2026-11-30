@@ -223,6 +223,16 @@ export async function children(file, kind, ids, root = file) {
       if (row.type !== "assistant" || (file !== root && row.agentId && row.agentId !== parent) || (file === root && row.isSidechain)) continue;
       for (const item of Array.isArray(row.message?.content) ? row.message.content : []) if (item.type === "tool_use" && ["Agent", "Task"].includes(item.name)) calls.add(item.id);
     }
+    // Claude Code's last word on each background helper, by agent id: a task-notification. One cut
+    // off (its session ended, a restart) leaves its own log mid-turn and its meta unfinished; only
+    // this "stopped" notice says it ended. Newest first, so the first per id is the latest.
+    const notes = new Map();
+    for (const row of matchingRecords(file, /<task-notification>/)) {
+      if (row.type !== "user" && row.type !== "queue-operation") continue;
+      const text = String(typeof row.message?.content === "string" ? row.message.content : row.content ?? "");
+      const id = text.match(/<task-id>([^<]+)<\/task-id>/)?.[1], status = text.match(/<status>([^<]+)<\/status>/)?.[1];
+      if (id && status && !notes.has(id)) notes.set(id, { status, at: Date.parse(row.timestamp) || 0 });
+    }
     for (const name of fs.existsSync(dir) ? fs.readdirSync(dir).filter(n => n.endsWith(".meta.json")).slice(-128) : []) {
       try {
         const meta = readJSON(path.join(dir, name));
@@ -233,6 +243,11 @@ export async function children(file, kind, ids, root = file) {
           // Finished while still at work, or stuck on an API limit (it failed there; later stopped).
           if (meta.finished && ["running", "waiting"].includes(child.status)) {
             Object.assign(child, { status: child.status === "waiting" ? "failed" : "completed", waitingReason: null, updated: fs.statSync(path.join(dir, name)).mtimeMs });
+          }
+          // Its notice came after its last work (a resume via SendMessage after it runs again).
+          const note = notes.get(child.id);
+          if (note && note.at >= (child.updated ?? 0) && ["running", "waiting"].includes(child.status)) {
+            Object.assign(child, { status: { completed: "completed", failed: "failed" }[note.status] ?? "stopped", waitingReason: null, updated: note.at });
           }
           found.push(child);
         }

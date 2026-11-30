@@ -18,7 +18,11 @@ case "$(jq -r '.argv[0] | split("/") | last' <<<"$info")" in
   zsh|bash|fish|sh|-zsh|-bash|-fish|-sh) if [ "$fg_pid" != "$shell_pid" ]; then in_shell=1; fi ;;
 esac
 [ "$in_shell" = 1 ] || [ -n "$chat" ] || fail "This agent isn't running in a shell or attached to a chat."
-app=$(jq -r '.status.app // empty' <<<"$info")
+# An agent that missed Herdr's answer to its startup probe never reports a status: its
+# command, past the shell and Herdr's wrappers, says which it is.
+app=$(jq -r '.status.app // ([.foreground.argv[]? | split("/") | last
+  | select(test("^(-?(ba|z)?sh|node|env|agent-sandbox|codex-live|launch|--sandbox)$") | not)][0]
+  | if . == "claude" then "claude-code" elif . == "codex" then "codex" else empty end)' <<<"$info")
 case "$app" in
   claude-code) program=claude ;;
   codex) program=codex ;;

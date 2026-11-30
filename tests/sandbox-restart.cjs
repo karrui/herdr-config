@@ -48,6 +48,14 @@ if (args[0] === 'run') { if (process.env.FAIL_RUN) process.exit(1); console.log(
   assert.ok(!failed.calls.some(args => ['kill', 'rm'].includes(args[0])));
   info.argv = ['sh', '-c', 'exec launch codex'];
   assert.equal(run('off').result.status, 0, 'a shell that execed the launcher has no shell to return to');
+  info.status = null;
+  const unreported = run('off');
+  assert.equal(unreported.result.status, 0, 'an agent that never reported a status is known by its command');
+  assert.ok(unreported.calls.find(args => args[0] === 'run').includes('saved-session'));
+  info.foreground = { ...info.foreground, argv: ['bash', '/app/sandbox/agent-sandbox', 'vim', 'codex'] };
+  assert.match(run('off').result.stderr, /Only Claude and Codex/, 'a file named codex is not a Codex agent');
+  info.status = { app: 'codex' };
+  info.foreground = { ...info.foreground, argv: ['bash', '/app/agent/codex-live', 'codex', '-m', 'model', '--sandbox', 'danger-full-access'] };
   const linux = run('on', { PLATFORM: 'Linux' });
   assert.match(linux.result.stderr, /only available on macOS/); assert.deepEqual(linux.calls, []);
   script('usage/codex-usage', '#!/bin/sh\necho "{}"\n');

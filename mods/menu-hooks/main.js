@@ -18,6 +18,20 @@ function place(s) {
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || terminal?.foreground?.cwd || terminal?.cwd || s.folder;
 }
 
+// Claude Code and Codex report their status only when Herdr answers a probe they send at
+// startup; one that misses it (a slow start, e.g. many agents resumed after a reboot) never
+// shows as an agent. Its command, past the shell and Herdr's wrappers, still names it.
+const WRAPPER = /^(-?(ba|z)?sh|node|env|agent-sandbox|codex-live|launch|--sandbox)$/;
+function ranApp(t) {
+  const k = (t.foreground?.argv ?? []).map((a) => a.split("/").pop()).find((a) => !WRAPPER.test(a));
+  return k === "claude" ? "claude-code" : k === "codex" ? "codex" : null;
+}
+function unreported(tab) {
+  const known = new Set(agents().map((a) => a.address));
+  return terminals().filter((t) => t.state === "live" && t.labels?.["herdr.tab"] === tab && !known.has(t.address))
+    .map((t) => ({ address: t.address, tab, app: ranApp(t), focused: false })).filter((a) => a.app);
+}
+
 // A space on one of Herdr's worktrees (~/.herdr/worktrees) closes through the worktree
 // dialog, which runs the repo's teardown before the space goes (worktree-hooks).
 function closesWithTeardown(s) {
@@ -62,8 +76,9 @@ function items(p, git) {
     case "tab": {
       // A Claude or Codex agent in the tab can be restarted in place, e.g. to pick up
       // sandbox list changes; it keeps its sandbox mode and resumes its conversation. One whose
-      // chat shows is parked behind it, out of agents().
-      const agent = [...agents(), ...chatAgents()].filter((a) => a.tab === tg.id && (a.app === "claude-code" || a.app === "codex")).sort((a, b) => b.focused - a.focused)[0];
+      // chat shows is parked behind it, out of agents(). One that never reported a status is out
+      // of agents() too; restarting it is how it starts reporting.
+      const agent = [...agents(), ...chatAgents(), ...unreported(tg.id)].filter((a) => a.tab === tg.id && (a.app === "claude-code" || a.app === "codex")).sort((a, b) => b.focused - a.focused)[0];
       const sandboxed = Boolean(agent && terminals().find((t) => t.address === agent.address)?.labels?.["herdr.sandbox"]);
       return [
         ["Rename", "tab.rename", { id: tg.id }],

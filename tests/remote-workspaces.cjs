@@ -46,7 +46,7 @@ test('remote PR badges query the target login shell and preserve the worktree', 
   const key = JSON.stringify([on, cwd]), calls = [];
   const pull = { number: 42, url: 'https://github.com/owner/repo/pull/42', state: 'OPEN', statusCheckRollup: [] };
   const globals = {
-    spaces: () => [{ id: 'vps/s1', machine: on }], terminals: () => [], readTextFile: async () => null,
+    spaces: () => [{ id: 'vps/s1', machine: on }], terminals: () => [], panes: () => [], readTextFile: async () => null,
     exec: async command => ({ code: 1, stdout: '', stderr: `${command}: no login auth` }),
     loginExec: async (command, args, options) => { calls.push({ command, args, options }); return { code: 0, stdout: JSON.stringify([pull]) }; },
   };
@@ -62,11 +62,28 @@ test('remote PR badges query the target login shell and preserve the worktree', 
   assert.equal(calls[0].args.includes('feature'), true);
 });
 
+test('a space shown as a chat finds the PRs its agent opened', async () => {
+  const place = JSON.stringify([null, '/repo']), url = 'https://github.com/owner/repo/pull/7', viewed = [];
+  const { Spaces } = load('mods/space-folders/main.js', ['Spaces'], {
+    appHome: () => '/app', spaces: () => [{ id: 's1', tabs: [{ id: 'tab1' }] }],
+    panes: () => [{ pane: 'chat1', tab: 'tab1', mod: 'chat' }],
+    // Parked behind its chat pane: herdr.chat, no herdr.space.
+    terminals: () => [{ address: 't1', state: 'live', labels: { 'herdr.chat': 'chat1' } }],
+    readTextFile: async path => path === '/app/usage/claude/t1.json' ? JSON.stringify({ transcript: '/t1.jsonl' }) : null,
+    exec: async (_command, args) => ({ code: 0, stdout: args.includes('/t1.jsonl') ? JSON.stringify({ type: 'pr-link', prUrl: url }) : '' }),
+    loginExec: async (_command, args) => { viewed.push(args[2]); return { code: 0, stdout: JSON.stringify({ number: 7, url, state: 'MERGED' }) }; },
+  });
+  const view = Object.assign(Object.create(Spaces.prototype), { at: { s1: place }, git: {}, prs: {} });
+  await view.findPRs({ notify() {} }, false);
+  assert.deepEqual(viewed, [url]);
+  assert.deepEqual([...view.spacePRs.s1], [url]);
+});
+
 test('PR badges remain visible when the token cannot read CI checks', async () => {
   const place = JSON.stringify(['vps', '/repo']), repo = JSON.stringify(['vps', '/repo/.git']);
   const fields = [];
   const { Spaces } = load('mods/space-folders/main.js', ['Spaces'], {
-    exec() {}, spaces: () => [{ id: 'vps/s1', machine: 'vps' }], terminals: () => [], readTextFile: async () => null,
+    exec() {}, spaces: () => [{ id: 'vps/s1', machine: 'vps' }], terminals: () => [], panes: () => [], readTextFile: async () => null,
     loginExec: async (_command, args) => {
       fields.push(args.at(-1));
       return args[0] === 'api'
@@ -89,7 +106,7 @@ test('aggregate CI status colors PR badges without querying individual check run
   for (const [state, expected] of [['SUCCESS', 'passing'], ['FAILURE', 'error'], ['PENDING', 'pending']]) {
     const place = JSON.stringify(['vps', '/repo']), repo = JSON.stringify(['vps', '/repo/.git']);
     const { Spaces } = load('mods/space-folders/main.js', ['Spaces'], {
-      exec() {}, spaces: () => [{ id: 'vps/s1', machine: 'vps' }], terminals: () => [], readTextFile: async () => null,
+      exec() {}, spaces: () => [{ id: 'vps/s1', machine: 'vps' }], terminals: () => [], panes: () => [], readTextFile: async () => null,
       loginExec: async (_command, args) => args[0] === 'api'
         ? { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] } } } } }) }
         : { code: 0, stdout: JSON.stringify([{ number: 42, state: 'OPEN' }]) },

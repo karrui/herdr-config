@@ -409,7 +409,7 @@ export default class Spaces extends View {
   }
 
   async findPRs(cx, force) {
-    const asks = new Map(), stacks = {}, found = {}, all = terminals();
+    const asks = new Map(), stacks = {}, found = {}, all = terminals(), ps = panes();
     const ask = (k, place, how) => {
       const known = this.prs[k];
       const stale = force && known && known.pr?.state !== "merged" && Date.now() - known.at > PR_EVERY / 2;
@@ -432,8 +432,11 @@ export default class Spaces extends View {
         for (const b of branches) { keys.push(`${g.repo}|${b}`); ask(`${g.repo}|${b}`, place, ["--head", b]); }
       }
       if (!s.machine) {
-        // Its terminals, and the ones they started (sub-agents, which carry no space).
+        // Its terminals, the agents its chat panes show (parked behind them: herdr.chat, no
+        // herdr.space), and the ones they started (sub-agents, which carry no space).
+        const tabs = new Set((s.tabs ?? []).map((c) => c.id));
         const mine = new Set(all.filter((x) => x.labels?.["herdr.space"] === s.id).map((x) => x.address));
+        for (const p of ps) if (tabs.has(p.tab) && p.mod === "chat") { const t = chatTerminal(ps, p.pane); if (t) mine.add(t.address); }
         for (let more = true; more;) {
           more = false;
           for (const x of all) if (mine.has(x.parent) && !mine.has(x.address)) { mine.add(x.address); more = true; }

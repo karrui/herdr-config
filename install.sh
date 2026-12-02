@@ -24,7 +24,7 @@ if [ -d "$HOME/.claude" ]; then
   [ -f "$claude_settings" ] && cp "$claude_settings" "$claude_settings~"
   merged="$({ cat "$claude_settings" 2>/dev/null || echo '{}'; } | jq --argjson h "$("$app/agent/claude-hooks")" '
     .hooks = reduce ($h.hooks | to_entries[]) as $e (
-      (.hooks // {}) | map_values(map(select(any(.hooks[]?; (.command // "") | test("/mods/chat/(ask|event)-hook\\.sh")) | not)) | select(length > 0));
+      (.hooks // {}) | map_values(map(select(any(.hooks[]?; (.command // "") | test("/mods/chat/(ask|event)-hook\\.sh|/agent/tell-parent")) | not)) | select(length > 0));
       .[$e.key] += $e.value)')"
   # In place, so a settings.json that links elsewhere (dotfiles) stays a link.
   printf '%s\n' "$merged" > "$claude_settings"

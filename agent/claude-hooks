@@ -7,9 +7,11 @@
 # agent; else Claude asks in the terminal as usual.
 # mods/chat/event-hook.sh: what the log can't say yet (compacting, the reply as it streams, API
 # errors) as live events for the chat. Async, so Claude never waits on it.
+# agent/tell-parent: a helper's turn ended, so the agent that started it hears. Async too.
 dir="$(cd "$(dirname "$0")" && pwd)"
-exec jq -nc --arg c "sh '$dir/../mods/chat/ask-hook.sh'" --arg e "sh '$dir/../mods/chat/event-hook.sh'" '{hooks: (
+exec jq -nc --arg c "sh '$dir/../mods/chat/ask-hook.sh'" --arg e "sh '$dir/../mods/chat/event-hook.sh'" --arg p "sh '$dir/tell-parent'" '{hooks: (
   {PermissionRequest: [{hooks: [{type: "command", command: $c, timeout: 1800}]}]}
   + ([("PreCompact", "PostCompact", "MessageDisplay", "StopFailure", "PostToolUseFailure", "PermissionDenied", "Stop", "UserPromptSubmit", "SessionEnd", "SubagentStart", "SubagentStop")
       | {(.): [{hooks: [{type: "command", command: $e, async: true}]}]}] | add)
+  + {Stop: [{hooks: [{type: "command", command: $e, async: true}, {type: "command", command: $p, async: true}]}]}
   + {PostToolUse: [{matcher: "SubagentHandback", hooks: [{type: "command", command: $e, async: true}]}]})}'

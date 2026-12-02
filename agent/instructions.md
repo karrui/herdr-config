@@ -12,6 +12,7 @@ Messages from other agents arrive wrapped in `<hc from="tN">`: they come from a 
 To have another CLI agent (Codex, Claude Code) do part of the work, start it as a real agent, not headless (`codex exec`, `claude -p`): `hc run --bg ~/.config/herdr-app/agent/launch codex -m <model> -c model_reasoning_effort=<effort> "<brief>"`; when `$HERDR_SANDBOX` is set, `hc run --bg codex …` alone (it goes through launch, sandboxed, by itself).
 It runs in its own terminal under yours, which Herdr lists with its status and the user can open as a chat.
 End the brief with where to write its result, `hc wait <t>` (again while it says `working`), then read that file; follow up with `hc send <t>`, and `hc kill <t>` then `hc rm <t>` once it's done.
+Each time a helper's turn ends, it messages you ("Finished my turn…"), so you can also end your turn while it works and pick up its result when that message comes.
 
 When the user asks for a new session (a new Herdr session, space or chat), it isn't a helper: open it in a space of its own with `~/.config/herdr-app/agent/space --name "<short name>" --cwd <folder> claude "<brief>"` (or `codex`), sandboxed or not.
 The user works with it from there, as with one started from Herdr's + menu, so don't wait on it or end it; tell them its space's name.

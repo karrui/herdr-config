@@ -4,6 +4,7 @@ import path from "node:path";
 import http from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { writeEvent, atomicWrite, alive, elicitationResponse } from "./session.mjs";
 
@@ -181,6 +182,8 @@ export class CodexTap {
       const done = method === "turn/completed", turn = p.turn ?? {};
       this.emit(method, { ...at, turn: turn.id, status: done ? turn.status : undefined, error: clip(turn.error?.message, 500) });
       if (this.children.has(id)) this.child(id, { status: done ? turn.status : "running", error: clip(turn.error?.message, 500), observedAt: p.observedAt });
+      // A live end of this agent's own turn (not a Codex sub-agent's, nor one replayed on join).
+      else if (done && turn.status === "completed" && p.observedAt == null) this.onTurnEnd?.();
     } else if (["item/started", "item/completed"].includes(method)) {
       const item = p.item ?? {};
       if (item.type === "fileChange") { if (method === "item/started") this.changes.set(item.id, item.changes ?? []); else this.changes.delete(item.id); }
@@ -297,6 +300,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(signal, () => { stopping = true; void tap?.stop().finally(() => process.exit()); });
   while (!stopping && alive(server) && process.ppid === parent) {
     tap = new CodexTap(socket, folder, terminal, Number(server));
+    tap.onTurnEnd = () => spawn("sh", [path.join(import.meta.dirname, "../../agent/tell-parent")], { stdio: "ignore", detached: true }).unref();
     try { await tap.start(); } catch (e) { console.error(`codex-tap: ${e.message}`); await tap.stop(); }
     await tap.closed;
     if (!stopping && alive(server)) await delay(500);

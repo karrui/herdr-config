@@ -1,0 +1,14 @@
+#!/bin/sh
+# A helper agent's turn ended: tell the agent that started it (hc run from its terminal).
+# hc notes only a child's exit to its parent, not the end of a turn, so a parent that ended
+# its own turn instead of waiting sat idle after its helpers were done. Claude Code runs this
+# as a Stop hook (agent/claude-hooks), Codex from its tap (mods/chat/codex-tap.mjs).
+# Skipped for a terminal without a parent, one started with --no-notify, and a parent that
+# isn't an agent: there, the text would run as a shell command.
+t="${HC_TERMINAL_ID:-}"
+case "$t" in ""|*/*|*..*) exit 0 ;; esac
+p="$(hc get "$t" --json 2>/dev/null | jq -r 'select(.notify != false) | .parent // empty' 2>/dev/null)"
+[ -n "$p" ] || exit 0
+hc get "$p" --json 2>/dev/null | jq -e '.status.app' >/dev/null 2>&1 || exit 0
+# ponytail: also arrives when the parent is already in hc wait on this helper; harmless noise.
+exec hc send "$p" "Finished my turn and idle now. Read my result, or: hc read $t" >/dev/null 2>&1

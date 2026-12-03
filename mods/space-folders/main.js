@@ -397,7 +397,8 @@ export default class Spaces extends View {
 
   // A space's PRs: its branch's, the rest of a gh stack holding that branch, and every
   // PR its Claude Code sessions opened (Claude Code notes each as a pr-link in its
-  // transcript, which the status line feed names). One gh at a time; `force` asks again
+  // transcript, which the status line feed names), unless its branch pins a list in git
+  // config. One gh at a time; `force` asks again
   // for ones already known, merged ones aside.
   // ponytail: the trunk branches are skipped by name, since a PR "from main" is usually a fork's.
   refreshPRs(cx, force = false) {
@@ -421,8 +422,17 @@ export default class Spaces extends View {
       const keys = [];
       if (g?.branch && g.branch !== "(detached)" && !["main", "master", "develop"].includes(g.branch)) {
         let branches = [g.branch];
-        // gh stack's catalog, in the repo's .git.
         const [on, common] = JSON.parse(g.repo);
+        // Pinned with `git config branch.<branch>.prs "559 710"` (numbers or URLs): exactly
+        // those, in that order, instead of the branch's, its stack's and its sessions'.
+        const pin = await exec("git", ["config", "--get", `branch.${g.branch}.prs`], { cwd: JSON.parse(place)[1], on }).catch(() => null);
+        const pinned = (pin?.code === 0 ? pin.stdout : "").split(/[\s,]+/).map((p) => p.replace(/^#/, "")).filter(Boolean);
+        if (pinned.length) {
+          for (const p of pinned) { const k = /^\d+$/.test(p) ? `${g.repo}|#${p}` : p; keys.push(k); ask(k, place, [p]); }
+          found[s.id] = keys;
+          continue;
+        }
+        // gh stack's catalog, in the repo's .git.
         if (!stacks[g.repo]) {
           const text = await readTextFile(`${common}/gh-stack`, { on }).catch(() => null);
           try { stacks[g.repo] = JSON.parse(text ?? "{}").stacks ?? []; } catch { stacks[g.repo] = []; }

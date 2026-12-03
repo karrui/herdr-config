@@ -27,6 +27,9 @@ Attach it with `git config branch.<branch>.linear DEVX-684` as soon as either ha
 Do it without asking, and again when the branch changes.
 Skip it when the ticket's id is already in the branch name.
 
+A space's sidebar row shows its branch's PR, its gh stack's, and the ones its sessions opened.
+To show only some, pin them in order: `git config branch.<branch>.prs "559 710 715"` (numbers or URLs); `git config --unset branch.<branch>.prs` goes back.
+
 ## Chat
 
 The user may follow you in Herdr's chat view instead of your terminal.

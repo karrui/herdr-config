@@ -1025,8 +1025,9 @@ export default class Spaces extends View {
     const title = shownName(w, lead);
     // A home space's "~" says nothing either.
     const inline = repo === "~" || [folderName, title].some((n) => n?.trim().toLowerCase() === repo.toLowerCase());
-    const badge = h_flex().size(14).flex_none().rounded(4).bg(fill).items_center().justify_center()
-      .text_size(8.5).font_bold().text_color("#ffffff").child([...repo][0]?.toUpperCase() ?? "?");
+    // A dot in the space's color, as Herdr's own sidebar marks spaces (its theme color, not MARK's).
+    const badge = h_flex().size(14).flex_none().items_center().justify_center()
+      .child(div().size(9).rounded(3).bg(color.startsWith("#") ? color : (t[color] ?? fill)));
     const icon = lead?.program?.icon ? (lead.program.tint ? svg(lead.program.icon).size(14).text_color(t.muted) : image(lead.program.icon).size(14)) : null;
     const state = lead?.status === "working" ? svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900)
       : lead && (lead.status === "blocked" || lead.status === "done") ? div().size(6).flex_none().rounded(3).bg(tone(t, lead.status)) : null;

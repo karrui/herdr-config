@@ -1,6 +1,6 @@
 #!/bin/bash
-# Restarts the Claude or Codex agent in Herdr terminal $1 with the sandbox "on" or "off" ($2),
-# resuming the same conversation and keeping its other flags.
+# Restarts the Claude, Codex or Antigravity agent in Herdr terminal $1 with the sandbox "on" or
+# "off" ($2), resuming the same conversation and keeping its other flags.
 set -euo pipefail
 term="$1"; mode="$2"
 dir="$(cd "$(dirname "$0")" && pwd)"
@@ -22,11 +22,12 @@ esac
 # command, past the shell and Herdr's wrappers, says which it is.
 app=$(jq -r '.status.app // ([.foreground.argv[]? | split("/") | last
   | select(test("^(-?(ba|z)?sh|node|env|agent-sandbox|codex-live|launch|--sandbox)$") | not)][0]
-  | if . == "claude" then "claude-code" elif . == "codex" then "codex" else empty end)' <<<"$info")
+  | if . == "claude" then "claude-code" elif . == "codex" then "codex" elif . == "agy" then "antigravity" else empty end)' <<<"$info")
 case "$app" in
   claude-code) program=claude ;;
   codex) program=codex ;;
-  *) fail "Only Claude and Codex agents can be restarted." ;;
+  antigravity) program=agy ;;
+  *) fail "Only Claude, Codex and Antigravity agents can be restarted." ;;
 esac
 # Its arguments after the program, minus how it was resumed, sandboxed and given
 # Herdr's instructions (the launcher adds those back, read fresh).
@@ -49,6 +50,16 @@ for ((i = 0; i < ${#rest[@]}; i++)); do
       [ "$v" = "{}" ] || flags+=("$a" "$v")
       i=$((i + 1)) ;;
     claude:--continue|claude:-c|codex:resume|codex:--last|codex:--dangerously-bypass-approvals-and-sandbox) ;;
+    # agy: launch's link to Herdr's rules and its session settings come back with it (the
+    # caller's own settings stay); the first prompt was sent already.
+    agy:--add-dir) [[ "${rest[$((i + 1))]:-}" == */~herdr-agy ]] || flags+=("$a" "${rest[$((i + 1))]:-}"); i=$((i + 1)) ;;
+    agy:--settings)
+      v=$(jq -c 'del(.trustedWorkspaces) | if (.statusLine.command // "" | test("/usage/agy-statusline$")) then del(.statusLine) else . end
+        | if .toolPermission == "always-proceed" then del(.toolPermission) else . end' <<<"${rest[$((i + 1))]:-}" 2>/dev/null || printf '%s' "${rest[$((i + 1))]:-}")
+      [ "$v" = "{}" ] || flags+=("$a" "$v")
+      i=$((i + 1)) ;;
+    agy:--conversation|agy:--resume|agy:-r|agy:--prompt-interactive|agy:-i) i=$((i + 1)) ;;
+    agy:--continue|agy:-c) ;;
     codex:-c) if [[ "${rest[$((i + 1))]:-}" == developer_instructions=* ]]; then i=$((i + 1)); else flags+=("$a"); fi ;;
     codex:*-*-*-*-*) [[ "$a" =~ ^[0-9a-f-]{36}$ ]] || flags+=("$a") ;;
     *) flags+=("$a") ;;
@@ -60,6 +71,10 @@ if [ "$program" = claude ]; then
   cmd=(claude "${flags[@]+"${flags[@]}"}")
   # The status line names a session before its first message; only a saved one resumes.
   if [ -n "$session" ] && compgen -G "$HOME/.claude/projects/*/$session.jsonl" >/dev/null; then cmd+=(--resume "$session"); fi
+elif [ "$program" = agy ]; then
+  session=$(jq -r '.session // empty' "$usage/agy/$term.json" 2>/dev/null || true)
+  cmd=(agy "${flags[@]+"${flags[@]}"}")
+  if [ -n "$session" ] && [ -e "$HOME/.gemini/antigravity-cli/conversations/$session.db" ]; then cmd+=(--conversation "$session"); fi
 else
   session=$("$usage/codex-usage" "$shell_pid" | jq -r '.session // empty')
   # Codex's own sandbox can't start inside ours; ours stands in for it.

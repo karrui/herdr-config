@@ -1,0 +1,5 @@
+{
+  "herdr": {
+    "Stop": [{ "command": "sh ./stop", "timeout": 10 }]
+  }
+}

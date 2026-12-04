@@ -1,0 +1,7 @@
+#!/bin/sh
+# A turn ended: agent/tell-parent tells the agent that started this one, if any. agy waits for
+# its hooks, so it runs on its own. agy runs this in the plugin's folder, reached through a
+# link (agent/launch): -P finds agent/ from there.
+cat >/dev/null
+sh "$(pwd -P)/../../../../tell-parent" </dev/null >/dev/null 2>&1 &
+echo '{}'

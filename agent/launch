@@ -1,7 +1,7 @@
 #!/bin/bash
-# Starts claude or codex the way Herdr's + menu does: with instructions.md added to the
+# Starts claude, codex or agy the way Herdr's + menu does: with instructions.md added to the
 # agent's own instructions, so they reach agents started from Herdr and nowhere else.
-# usage: launch [--sandbox] claude|codex [args...]
+# usage: launch [--sandbox] claude|codex|agy [args...]
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
 wrap=()
@@ -64,5 +64,49 @@ case "$program" in
       [ ${#wrap[@]} -eq 0 ] || [ -n "$own" ] || set -- "$@" --sandbox danger-full-access
     fi
     exec ${wrap[@]+"${wrap[@]}"} "$dir/codex-live" codex -c "developer_instructions=$(jq -Rs . < "$dir/instructions.md")" ${trust[@]+"${trust[@]}"} "$@" ;;
+  # Antigravity (agy). Its --settings takes only settings.json keys, no rules or hooks: those it
+  # reads from folders. So Herdr's come as one more workspace folder, agent/agy-workspace, whose
+  # plugin has instructions.md as a rule (install.sh copies it there: agy skips a linked rule)
+  # and agent/tell-parent as its Stop hook. agy sorts its folders by path and works in the
+  # first, so that folder goes in through a link in $TMPDIR: "/var/folders/..." sorts after a
+  # project's "/Users/..." or "/private/...". agent-sandbox keeps it from being repointed.
+  # ponytail: a project that sorts after it (/var/tmp, a Linux /workspace) gets no Herdr rules
+  # or hooks rather than the wrong folder; move to session rules if agy gets them.
+  # Session-only settings, merged into any --settings of the caller's:
+  # - the footer's status line feed (usage/agy-statusline), unless settings.json has its own;
+  # - folder trust as for Codex: agy can't save it in the sandbox (settings.json is read-only
+  #   there), and a helper has nobody to answer, so the folder comes trusted for this run.
+  agy)
+    link="${TMPDIR:-/tmp}"; link="${link%/}/~herdr-agy"
+    ln -sfn "$dir/agy-workspace" "$link" 2>/dev/null || true
+    extra=()
+    if [ "$(readlink "$link" 2>/dev/null)" = "$dir/agy-workspace" ]; then
+      if [ "$(printf '%s\n' "$PWD" "$link" | LC_ALL=C sort | tail -n 1)" = "$link" ]; then extra=(--add-dir "$link")
+      else echo "launch: $PWD sorts after $link, so agy starts without Herdr's instructions." >&2; fi
+    fi
+    user="$HOME/.gemini/antigravity-cli/settings.json"
+    own='{}' args=()
+    while [ $# -gt 0 ]; do
+      if [ "$1" = --settings ] && [ $# -gt 1 ]; then own="$2"; [ -f "$own" ] && own="$(cat "$own")"; shift 2; continue; fi
+      args+=("$1"); shift
+    done
+    jq -e '.statusLine' "$user" >/dev/null 2>&1 ||
+      own="$(jq -nc --argjson o "$own" --arg c "$dir/../usage/agy-statusline" '{statusLine: {type: "command", command: $c}} * $o')"
+    helper=""
+    [ -n "${HC_TERMINAL_ID:-}" ] && [ -n "$(hc get "$HC_TERMINAL_ID" --json 2>/dev/null | jq -r '.parent // empty' 2>/dev/null)" ] && helper=1
+    # agy's own terminal sandbox (auto mode runs commands in it) can't start inside ours: each
+    # command would fail once ("sandbox_apply: Operation not permitted"), then run again
+    # outside it. Ours stands in for it, as for Codex: commands proceed, unless settings.json
+    # or the caller picks a toolPermission (enableTerminalSandbox false doesn't stop auto mode).
+    if [ ${#wrap[@]} -gt 0 ] && ! jq -e '.toolPermission' "$user" >/dev/null 2>&1; then
+      own="$(jq -nc --argjson o "$own" '{toolPermission: "always-proceed"} * $o')"
+    fi
+    if [ ${#wrap[@]} -gt 0 ] || [ -n "$helper" ]; then
+      # --settings replaces the saved list: it's added to, not lost.
+      own="$(jq -nc --argjson o "$own" --argjson t "$(jq -c '.trustedWorkspaces // []' "$user" 2>/dev/null || echo '[]')" \
+        --arg d "$(pwd -P)" '$o | .trustedWorkspaces = ((.trustedWorkspaces // $t) + [$d] | unique)')"
+    fi
+    [ "$own" = '{}' ] || args+=(--settings "$own")
+    exec ${wrap[@]+"${wrap[@]}"} agy ${extra[@]+"${extra[@]}"} ${args[@]+"${args[@]}"} ;;
   *) exec ${wrap[@]+"${wrap[@]}"} "$program" "$@" ;;
 esac

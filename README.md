@@ -5,7 +5,7 @@ It's a layout plus a set of mods and scripts that you install into Herdr's confi
 
 What you get:
 
-- **Sandboxed agents.** Claude Code and Codex start inside a macOS sandbox that can't read your home folder or write outside the project, except for paths you allow.
+- **Sandboxed agents.** Claude Code, Codex and Antigravity (`agy`) start inside a macOS sandbox that can't read your home folder or write outside the project, except for paths you allow.
 - **Worktree spaces.** A new space can be its own git worktree, with your repo's setup run before the agent starts and its teardown run before the space closes.
 - **Changes panel.** The original Git diff panel, with accurate added/deleted line counts, wrapped lines and an Open in… menu.
 - **Linear and GitHub at a glance.** The branch's Linear ticket in a panel, and each space's pull request and CI state in the sidebar.
@@ -47,7 +47,7 @@ In the Agents list, each agent's helpers sit under it, named by their task: Code
 
 - The Herdr app, started at least once (it creates `~/.config/herdr-app`).
 - `jq`.
-- `claude` and/or `codex`.
+- `claude`, `codex` and/or `agy`.
 - Optional: `gh`, signed in with `gh auth login`, for pull requests in the sidebar.
 - Optional: a Linear personal API key, for the Linear panel.
 - Optional: Google Chrome, for the shared browser agents can drive.
@@ -106,8 +106,8 @@ These files are yours: they live only in `~/.config/herdr-app/worktrees`, and in
 
 ### Starting agents
 
-The **+** in the tab bar starts Claude Code or Codex in the sandbox.
-"Claude Code (no sandbox)" and "Codex (no sandbox)" start them without it.
+The **+** in the tab bar starts Claude Code, Codex or Antigravity in the sandbox.
+"Claude Code (no sandbox)", "Codex (no sandbox)" and "Antigravity (no sandbox)" start them without it.
 
 New spaces start from the **+** in the sidebar.
 Pick **Worktree** to give the space its own branch and checkout in `~/.herdr/worktrees/<repo>/<branch>`.

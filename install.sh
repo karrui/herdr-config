@@ -15,6 +15,8 @@ rsync -rlptb --exclude '*.default.txt' agent sandbox usage browser layouts mods 
 for list in allow deny; do
   [ -e "$app/sandbox/$list.txt" ] || cp "sandbox/$list.default.txt" "$app/sandbox/$list.txt"
 done
+# agy skips a rule that's a link, so its plugin gets Herdr's instructions as a copy (agent/launch).
+mkdir -p "$app/agent/agy-workspace/.agents/plugins/herdr/rules" && cp agent/instructions.md "$app/agent/agy-workspace/.agents/plugins/herdr/rules/AGENTS.md"
 # herdr-artifact on the PATH, for agents (agent/instructions.md): the artifacts mod's.
 mkdir -p "$HOME/.local/bin" && ln -sfn "$app/mods/artifacts/bin/herdr-artifact" "$HOME/.local/bin/herdr-artifact"
 # The chat's hooks in Claude Code's own settings, for a `claude` typed in a Herdr terminal

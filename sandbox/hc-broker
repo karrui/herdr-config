@@ -125,7 +125,7 @@ serve() {
         esac
         i=$((i + 1))
       done
-      [ ${#prog[@]} -gt 0 ] || { no "space needs a program: claude or codex"; return; }
+      [ ${#prog[@]} -gt 0 ] || { no "space needs a program: claude, codex or agy"; return; }
       [[ "$start" == /* ]] || start="$cwd/$start"
       [ -d "$start" ] || { no "no such folder: $start"; return; }
       start="$(cd "$start" && pwd -P)"

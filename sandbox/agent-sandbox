@@ -110,6 +110,12 @@ mkdir -p "$spool"
   app="$(cd "$dir/.." && pwd -P)"
   echo "(deny file-write* (subpath $(q "$app")) (with message $(q "$tag")))"
   echo "(allow file-write* (subpath $(q "$app/usage/claude")))"
+  echo "(allow file-write* (subpath $(q "$app/usage/agy")))"
+  # agy's link to Herdr's rules and hooks (agent/launch), in $TMPDIR, which is writable:
+  # repointed, or $TMPDIR swapped for another folder, it would hand the next agy outside
+  # the sandbox other hooks. Files in $TMPDIR stay writable, just not the folder itself.
+  tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+  echo "(deny file-write* (literal $(q "$tmp/~herdr-agy")) (literal $(q "$tmp")) (with message $(q "$tag")))"
   # hc's go-between (hc-broker): its spool, and the hc that writes to it.
   echo "(allow file-read-data file-write* (subpath $(q "$spool")))"
   echo "(allow file-read-data (subpath $(q "$dir/bin")))"

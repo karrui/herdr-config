@@ -47,4 +47,6 @@ write ~/.codex/.hook-trust
 write ~/.codex/rules
 write ~/.codex/skills
 write ~/.codex/AGENTS.md
+write ~/.gemini/config
+write ~/.gemini/antigravity-cli/settings.json
 write ~/.agents

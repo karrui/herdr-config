@@ -10,6 +10,8 @@
 rw ~/.claude
 rw ~/.claude.json
 rw ~/.codex
+rw ~/.gemini
+rw ~/Library/Application Support/antigravity
 rw ~/.local/state/claude
 
 # Logins stored in the macOS Keychain (Claude's, gh's, ...)
@@ -31,6 +33,7 @@ rw $TMPDIR/..
 
 # Shell and git dotfiles, read only (deny.txt keeps them so)
 ro ~/.zshrc
+ro ~/.zshenv
 ro ~/.zprofile
 ro ~/.profile
 ro ~/.bashrc

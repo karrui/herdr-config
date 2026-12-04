@@ -53,11 +53,25 @@ if (args[0] === 'run') { if (process.env.FAIL_RUN) process.exit(1); console.log(
   assert.equal(unreported.result.status, 0, 'an agent that never reported a status is known by its command');
   assert.ok(unreported.calls.find(args => args[0] === 'run').includes('saved-session'));
   info.foreground = { ...info.foreground, argv: ['bash', '/app/sandbox/agent-sandbox', 'vim', 'codex'] };
-  assert.match(run('off').result.stderr, /Only Claude and Codex/, 'a file named codex is not a Codex agent');
+  assert.match(run('off').result.stderr, /Only Claude, Codex and Antigravity/, 'a file named codex is not a Codex agent');
   info.status = { app: 'codex' };
   info.foreground = { ...info.foreground, argv: ['bash', '/app/agent/codex-live', 'codex', '-m', 'model', '--sandbox', 'danger-full-access'] };
   const linux = run('on', { PLATFORM: 'Linux' });
   assert.match(linux.result.stderr, /only available on macOS/); assert.deepEqual(linux.calls, []);
+  // agy resumes its saved conversation; launch's link and session settings come back with it.
+  fs.mkdirSync(path.join(dir, 'usage/agy'));
+  fs.writeFileSync(path.join(dir, 'usage/agy/t1.json'), '{"session":"agy-session"}');
+  fs.mkdirSync(path.join(dir, '.gemini/antigravity-cli/conversations'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.gemini/antigravity-cli/conversations/agy-session.db'), '');
+  const codexInfo = { ...info };
+  Object.assign(info, { status: { app: 'antigravity' }, foreground: { ...info.foreground, argv: ['bash', '/app/sandbox/agent-sandbox', 'agy',
+    '--add-dir', '/var/folders/x/T/~herdr-agy', '--model', 'm', '-i', 'brief', '--conversation', 'old', '--settings',
+    JSON.stringify({ statusLine: { command: '/app/agent/../usage/agy-statusline' }, toolPermission: 'always-proceed', trustedWorkspaces: ['/p'], verbosity: 'low' })] } });
+  const agy = run('off', { HOME: dir });
+  assert.equal(agy.result.status, 0, agy.result.stderr);
+  const agyRun = agy.calls.find(args => args[0] === 'run');
+  assert.deepEqual(agyRun.slice(agyRun.indexOf('--') + 2), ['agy', '--model', 'm', '--settings', '{"verbosity":"low"}', '--conversation', 'agy-session']);
+  Object.assign(info, codexInfo);
   script('usage/codex-usage', '#!/bin/sh\necho "{}"\n');
   const unsaved = run('off');
   assert.match(unsaved.result.stderr, /isn't saved yet/);

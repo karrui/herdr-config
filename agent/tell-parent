@@ -10,5 +10,13 @@ case "$t" in ""|*/*|*..*) exit 0 ;; esac
 p="$(hc get "$t" --json 2>/dev/null | jq -r 'select(.notify != false) | .parent // empty' 2>/dev/null)"
 [ -n "$p" ] || exit 0
 hc get "$p" --json 2>/dev/null | jq -e '.status.app' >/dev/null 2>&1 || exit 0
+# Only once the terminal's agent has stopped working: an agent started inside its turn (a test
+# `agy -p` or `claude -p` from its shell) inherits HC_TERMINAL_ID and runs this on its own stop.
+# Herdr's status lags the hook, so look for a few seconds. A turn that a queued message restarts
+# at once stays working, and needs no note either.
+n=0
+until hc get "$t" --json 2>/dev/null | jq -e '.status.state != "working"' >/dev/null 2>&1; do
+  n=$((n + 1)); [ "$n" -lt 20 ] || exit 0; sleep 0.5
+done
 # ponytail: also arrives when the parent is already in hc wait on this helper; harmless noise.
 exec hc send "$p" "Finished my turn and idle now. Read my result, or: hc read $t" >/dev/null 2>&1

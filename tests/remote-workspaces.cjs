@@ -83,7 +83,7 @@ test('PR badges remain visible when the token cannot read CI checks', async () =
   const place = JSON.stringify(['vps', '/repo']), repo = JSON.stringify(['vps', '/repo/.git']);
   const fields = [];
   const { Spaces } = load('mods/space-folders/main.js', ['Spaces'], {
-    exec() {}, spaces: () => [{ id: 'vps/s1', machine: 'vps' }], terminals: () => [], panes: () => [], readTextFile: async () => null,
+    async exec() {}, spaces: () => [{ id: 'vps/s1', machine: 'vps' }], terminals: () => [], panes: () => [], readTextFile: async () => null,
     loginExec: async (_command, args) => {
       fields.push(args.at(-1));
       return args[0] === 'api'
@@ -106,7 +106,7 @@ test('aggregate CI status colors PR badges without querying individual check run
   for (const [state, expected] of [['SUCCESS', 'passing'], ['FAILURE', 'error'], ['PENDING', 'pending']]) {
     const place = JSON.stringify(['vps', '/repo']), repo = JSON.stringify(['vps', '/repo/.git']);
     const { Spaces } = load('mods/space-folders/main.js', ['Spaces'], {
-      exec() {}, spaces: () => [{ id: 'vps/s1', machine: 'vps' }], terminals: () => [], panes: () => [], readTextFile: async () => null,
+      async exec() {}, spaces: () => [{ id: 'vps/s1', machine: 'vps' }], terminals: () => [], panes: () => [], readTextFile: async () => null,
       loginExec: async (_command, args) => args[0] === 'api'
         ? { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] } } } } }) }
         : { code: 0, stdout: JSON.stringify([{ number: 42, state: 'OPEN' }]) },

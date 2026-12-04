@@ -240,10 +240,10 @@ export default class Agents extends View {
     run("terminal.peek", { terminal: addr });
   }
 
-  // A sub-agent the chat can show (Claude Code, Codex) opens as its chat, which switches to its
-  // terminal; anything else peeks its terminal.
+  // A sub-agent the chat can show (Claude Code, Codex, Antigravity) opens as its chat, which
+  // switches to its terminal; anything else peeks its terminal.
   open(k) {
-    if (!["claude-code", "codex"].includes(k.report?.app)) return this.peek(k.address);
+    if (!["claude-code", "codex", "antigravity"].includes(k.report?.app)) return this.peek(k.address);
     openOverlay({ mod: "chat", kind: "dialog", width: 860, height: 640, props: { terminal: k.address, dialog: true } });
   }
 
@@ -291,7 +291,7 @@ export default class Agents extends View {
       // with their task.
       .when(!k.helper, (el) => el.on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
-        openOverlay({ mod: "menu-hooks", kind: "popup", width: 200, props: { tab: "agent", target: { address: k.address, chat: ["claude-code", "codex"].includes(k.report?.app) } } });
+        openOverlay({ mod: "menu-hooks", kind: "popup", width: 200, props: { tab: "agent", target: { address: k.address, chat: ["claude-code", "codex", "antigravity"].includes(k.report?.app) } } });
       }))
       // What it runs on, on hover: a Claude Code helper's from its chat, an hc one's from its argv.
       .when(Boolean(k.helper?.spec || specOf(k.argv)), (el) => el.tooltip(k.helper?.spec || specOf(k.argv)))

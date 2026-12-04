@@ -5,7 +5,8 @@
 // choice presses it in the terminal, only if the screen still shows what the card was drawn
 // from. A screen with nothing to choose makes no card (it may be a slow start), unless a card
 // came before and this one holds a link (a sign-in). An agent that reports a status (its
-// session started) or took a turn never gets one.
+// session started) or took a turn never gets one. Antigravity has no hook that asks: its
+// permission prompts and questions are cards the same way, while Herdr has it blocked.
 // Cards live in shared "chat.screens" = { [address]: [card, ...] } (newest last), so every
 // copy of the agent's chat shows the same card and sees how it closed: { id, addr, cli, words, choices: [{ label, description? }], at (the cursor's
 // choice), all (screenText), seen (sameScreen), state: "open" | "answered" | "closed", how,
@@ -125,12 +126,12 @@ export const pressKeys = (at, choice) => [...Array(Math.abs(choice - at)).fill(c
 const FIRST_LOOK = 6000;  // an agent this young may just be slow
 const RETRY = 10000;      // a pressed choice has this long to leave the screen before it's asked again
 const KEEP = 6;           // closed cards kept per agent (their quiet lines)
-const CLI = { claude: "Claude Code", codex: "Codex" };
+const CLI = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
 
-// Which CLI a terminal runs: { claude | codex } from its report or its program, else null.
+// Which CLI a terminal runs: { claude | codex | agy } from its report or its program, else null.
 export function cliOf(k) {
   const a = String(k?.status?.app ?? k?.agent ?? k?.foreground?.name ?? "");
-  return /^claude/.test(a) ? "claude" : /^codex/.test(a) ? "codex" : null;
+  return /^claude/.test(a) ? "claude" : /^codex/.test(a) ? "codex" : /^(antigravity|agy)\b/.test(a) ? "agy" : null;
 }
 
 // Still before its session: live, no status reported, no turn taken. (hc ls's `status` is the
@@ -138,6 +139,20 @@ export function cliOf(k) {
 export function starting(k) {
   const st = typeof k?.status === "string" ? k.status : k?.status?.state ?? null;
   return Boolean(k) && k.state === "live" && !st && !(k.turn > 0) && Boolean(cliOf(k));
+}
+
+// Waiting on a screen of its own: starting, or Antigravity blocked on a prompt in its terminal.
+export function onScreen(k) {
+  const st = typeof k?.status === "string" ? k.status : k?.status?.state ?? null;
+  return starting(k) || (k?.state === "live" && st === "blocked" && cliOf(k) === "agy");
+}
+
+// The prompt alone, without the conversation above it: what follows the last rule over the menu.
+function prompt(text) {
+  const lines = String(text ?? "").split("\n"), menu = cursorLine(cleaned(text));
+  let rule = -1;
+  for (let i = 0; i < (menu < 0 ? lines.length : menu); i++) if (/^\s*─{20,}\s*$/.test(lines[i])) rule = i;
+  return lines.slice(rule + 1).join("\n");
 }
 
 export const cardsOf = (addr) => (shared("chat.screens") ?? {})[addr] ?? [];
@@ -169,7 +184,7 @@ export class ScreenWatch {
   // k: the terminal as hc get has it (created_ms, cols) or terminals()'s entry.
   async tick(addr, k, now = Date.now()) {
     const was = openCard(addr);
-    if (!starting(k)) {
+    if (!onScreen(k)) {
       this.last.delete(addr);
       // Its session started (it reports, or took a turn), or it ended: the card's wait is over.
       if (was) closeCard(was, k?.state === "live" ? "Answered in the terminal" : "The agent stopped");
@@ -183,7 +198,7 @@ export class ScreenWatch {
       if (k.created_ms && now - k.created_ms < FIRST_LOOK) return;
       const r = await hc(["read", addr]);
       if (r.code !== 0) return;
-      const text = r.stdout ?? "";
+      const text = prompt(r.stdout ?? "");
       const seen = sameScreen(text), all = screenText(text), { words, choices, at } = readScreen(text, k.cols ?? Infinity);
       const shown = JSON.stringify([all, choices]);
       const before = this.last.get(addr);
@@ -203,8 +218,9 @@ export class ScreenWatch {
     }
   }
 
+  // (prompt: a prompt in its session, Antigravity's, rather than a start screen.)
   post(addr, k, s) {
-    const card = { id: `scr-${addr}-${Date.now()}`, addr, cli: CLI[cliOf(k)] ?? "The agent", ...s, state: "open", opened: Date.now() };
+    const card = { id: `scr-${addr}-${Date.now()}`, addr, cli: CLI[cliOf(k)] ?? "The agent", ...s, prompt: !starting(k), state: "open", opened: Date.now() };
     store(addr, [...cardsOf(addr), card]);
     this.onPost?.(card);
   }
@@ -218,8 +234,9 @@ export class ScreenWatch {
     this.pressing.add(card.addr);
     try {
       const r = await hc(["read", card.addr]);
-      const s = r.code === 0 ? readScreen(r.stdout, Infinity) : null;
-      if (!s || screenText(r.stdout) !== card.all || JSON.stringify(s.choices) !== JSON.stringify(card.choices)) {
+      const text = prompt(r.stdout);
+      const s = r.code === 0 ? readScreen(text, Infinity) : null;
+      if (!s || screenText(text) !== card.all || JSON.stringify(s.choices) !== JSON.stringify(card.choices)) {
         closeCard(card, "The screen changed");
         return "That screen has changed, so nothing was pressed.";
       }
@@ -242,7 +259,7 @@ export class ScreenWatch {
 export function screenStrips(card, opts = {}) {
   const id = card.id.replace(/[^\w-]/g, "_");
   const links = opts.toTerminal ? [linkCtl(`scr-term-${id}`, "Answer in terminal", (cx) => opts.toTerminal(cx))] : [];
-  const out = [headStrip({ who: opts.who ?? card.cli, links }), { key: "title", kind: "title", text: `${card.cli} is waiting on its screen` }];
+  const out = [headStrip({ who: opts.who ?? card.cli, links }), { key: "title", kind: "title", text: card.prompt ? `${card.cli} is waiting for your answer` : `${card.cli} is waiting on its screen` }];
   if (card.words) out.push({ key: "words", kind: "detail", lines: card.words.split("\n"), clip: null });
   card.choices.forEach((c, i) => out.push({ key: `c${i}`, kind: "option", gap: i ? 1 : 8, num: i + 1, label: c.label, desc: c.description,
     disabled: Boolean(opts.busy), fn: opts.busy ? null : (cx) => opts.press?.(i, cx) }));

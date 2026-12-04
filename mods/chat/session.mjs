@@ -171,7 +171,16 @@ function describe(file, kind, meta = {}) {
   const child = { path: file, provider: kind, ...meta };
   let hasContext = false, hasMetadata = false;
   for (const r of records(file)) {
-    if (kind === "claude") {
+    if (kind === "agy") {
+      // Antigravity's steps: its first message, model, last reply, and whether its turn ended.
+      if (r.type === "USER_INPUT" && r.source === "USER_EXPLICIT" && !child.prompt) child.prompt = String(r.content ?? "").replace(/^[\s\S]*?<USER_REQUEST>\n?|\n?<\/USER_REQUEST>[\s\S]*$/g, "").slice(0, 4000);
+      if (r.type === "PLANNER_RESPONSE") {
+        if (r.model) child.model = r.model;
+        if (r.content) child.result = String(r.content).slice(-4000);
+        Object.assign(child, { status: r.tool_calls?.length ? "running" : "completed", updated: Date.parse(r.created_at) || 0 });
+      }
+      if (!child.id) child.id = /\/brain\/([0-9a-f-]{36})\//.exec(file)?.[1];
+    } else if (kind === "claude") {
       const m = r.message ?? {};
       if (!child.id && r.sessionId) child.id = r.sessionId;
       if (m.model && m.model !== "<synthetic>") child.model = m.model;
@@ -216,6 +225,7 @@ function describe(file, kind, meta = {}) {
 }
 
 export async function children(file, kind, ids, root = file) {
+  if (kind === "agy") return []; // ponytail: Antigravity's own subagents aren't listed; add when its log names them.
   const parent = kind === "claude" ? path.basename(file, ".jsonl").replace(/^agent-/, "") : path.basename(file, ".jsonl").slice(-36), found = [];
   if (kind === "claude") {
     const dir = root.replace(/\.jsonl$/, "") + "/subagents", calls = new Set();
@@ -344,7 +354,7 @@ export async function operation(action, args) {
     if (!Array.isArray(requests) || requests.length > 128) throw new Error("Invalid session list");
     const result = [], budget = { left: 128 };
     for (const request of requests) {
-      if (typeof request?.terminal !== "string" || typeof request.path !== "string" || !["codex", "claude"].includes(request.kind)) throw new Error("Invalid session identity");
+      if (typeof request?.terminal !== "string" || typeof request.path !== "string" || !["codex", "claude", "agy"].includes(request.kind)) throw new Error("Invalid session identity");
       const terminal = request.terminal.split("/").pop();
       if (!/^[\w.-]+$/.test(terminal) || terminal.includes("..") || (request.box != null && (!/^[\w.-]+$/.test(request.box) || request.box.includes("..")))) throw new Error("Invalid session identity");
       try {

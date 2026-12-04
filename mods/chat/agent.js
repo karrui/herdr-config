@@ -6,7 +6,7 @@
 
 import { exec, appHome, readTextFile } from "herdr";
 
-export const NAMES = { claude: "Claude Code", codex: "Codex" };
+export const NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
 
 // Claude Code's current models, as its /model menu offers them. `id` is what --model gets;
 // `match` the names a running agent may report for it.
@@ -78,6 +78,8 @@ function parsePer(text) {
 }
 
 export async function defaults(kind, machine) {
+  // ponytail: Antigravity's settings.json names no model or effort; its log and flags say them.
+  if (kind === "agy") return {};
   const r = await exec("sh", ["-c", DEFAULTS, "defaults", kind], { on: machine }).catch(() => null);
   const out = {};
   for (const line of (r?.stdout ?? "").split("\n")) {
@@ -106,6 +108,15 @@ export function current(kind, argv, meta, dflt) {
   argv = argv ?? [];
   meta = meta ?? {};
   dflt = dflt ?? {};
+  if (kind === "agy") {
+    // Its model ids carry the effort: "gemini-4-carbon-low" is Gemini 4 Carbon at low.
+    const id = meta.model ?? flag(argv, "--model");
+    const m = /^(.+?)-(low|medium|high|xhigh|max)$/.exec(id ?? "");
+    const name = m ? m[1] : id;
+    const label = name && (/^claude-/.test(name) ? modelName(name) : name.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" "));
+    const perm = argv.includes("--dangerously-skip-permissions") ? "bypassPermissions" : flag(argv, "--mode") ?? null;
+    return { agent: "agy", model: id, label, effort: m?.[2] ?? flag(argv, "--effort"), perm: perm === "accept-edits" ? "acceptEdits" : perm, used: meta.used ?? null, window: null };
+  }
   if (kind === "claude") {
     const alias = flag(argv, "--model") ?? dflt.model;
     let fast = dflt.fast;
@@ -250,7 +261,7 @@ export function freshArgv(kind, argv) {
 // behind agent-sandbox) and adds Herdr's instructions, which launch adds again on a restart.
 export function own(argv) {
   if (!argv) return null;
-  const at = argv.findIndex((a) => /^(claude|codex)$/.test(String(a).split("/").pop()));
+  const at = argv.findIndex((a) => /^(claude|codex|agy)$/.test(String(a).split("/").pop()));
   if (at < 0) return argv;
   const out = [argv[at]];
   for (let i = at + 1; i < argv.length; i++) {
@@ -290,6 +301,7 @@ export function argvFor(pick, old) {
 
 // The conversation's id, from its log's file name.
 export function sessionOf(kind, path) {
+  if (kind === "agy") return /\/brain\/([0-9a-f-]{36})\//.exec(path ?? "")?.[1] ?? null;
   const m = kind === "claude" ? /([0-9a-f-]{36})\.jsonl$/.exec(path ?? "") : /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/.exec(path ?? "");
   return m ? m[1] : null;
 }

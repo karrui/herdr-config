@@ -36,7 +36,7 @@ import { openViewer } from "./artview.js";
 import * as attach from "./attach.js";
 import * as slash from "./slash.js";
 import * as agent from "./agent.js";
-import { ScreenWatch, screenStrips, openCard, cardsOf, starting, cliOf } from "./screens.js";
+import { ScreenWatch, screenStrips, openCard, cardsOf, starting, onScreen, cliOf } from "./screens.js";
 import { dayLabel, dayOf } from "./days.js";
 import { setSubagents, slimEntry } from "./parked.js";
 
@@ -47,7 +47,7 @@ const PAGE = 200;
 const KEEP = 2000;
 // The conversation's width at most, in px: lines stay readable in a wide pane.
 const COLUMN = 760;
-const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex" };
+const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex", antigravity: "agy", agy: "agy" };
 // A strip of the page's background over the list: solid for `solid` px, then fading out over
 // 28 px, away from the edge it sits on ("down": the top edge). In 2 px steps: bg takes colors
 // only, no gradients.
@@ -729,6 +729,8 @@ export default class Chat extends View {
 
   // A new start-screen card: the agent waits on the person, as when it asks.
   screenAlert(card) {
+    // A prompt in its session: Herdr has it blocked, which alerts() already says.
+    if (card.prompt) return;
     const k = terminals().find((x) => x.address === card.addr);
     if (settings()?.sounds?.enabled !== false) playSound("blocked");
     const mine = this.myPane();
@@ -873,8 +875,9 @@ export default class Chat extends View {
       path = (await exec("sh", ["-c", MAIN_ROLLOUT, "x", ...joined]).catch(() => null))?.stdout.trim() ?? "";
     }
     // Not in its session yet (no report, no turn): perhaps on its own start screen, which
-    // shows as a card under an empty chat.
-    if (!path && (starting(t) || (kind === "codex" && !(t.turn > 0)))) path = "pending";
+    // shows as a card under an empty chat. Antigravity starts its conversation at the first
+    // message.
+    if (!path && (starting(t) || ((kind === "codex" || kind === "agy") && !(t.turn > 0)))) path = "pending";
     if (path === "pending") {
       // Before the first turn there may be no log yet: keep the composer available.
       if (this.phase !== "ready") { this.kind = kind; this.conv = new Conversation(kind, { side: Boolean(this.transcript && this.transcript.side !== false) }); this.start = 0; this.set("ready", cx); }
@@ -1039,9 +1042,10 @@ export default class Chat extends View {
         }
         await this.pull(cx);
         await this.flag();
-        // Its own start screen, while it has no session (or a card is still open).
+        // Its own start screen, while it has no session, or Antigravity's prompt it is blocked on
+        // (or a card is still open).
         const k = this.ownTerminal();
-        if (k && (starting(k) || openCard(this.addr))) { await this.screens.tick(this.addr, k); cx.notify(); }
+        if (k && (onScreen(k) || openCard(this.addr))) { await this.screens.tick(this.addr, k); cx.notify(); }
         this.alerts(cx);
         this.drainQueue(cx);
         await this.refreshChildren();
@@ -1075,6 +1079,7 @@ export default class Chat extends View {
     const f = String(this.path ?? "");
     if (!f.endsWith(".jsonl")) return null;
     if (this.kind === "codex") return /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i.exec(f)?.[1] ?? null;
+    if (this.kind === "agy") return agent.sessionOf("agy", f);
     return f.slice(f.lastIndexOf("/") + 1, -6);
   }
 
@@ -2032,7 +2037,7 @@ export default class Chat extends View {
     this.loadAskEnds();
     // Start screens answered or gone (screens.js).
     const screenEnds = (this.addr ? cardsOf(this.addr) : []).filter((c) => c.state !== "open")
-      .map((c) => ({ at: c.opened, row: { kind: "askend", id: `se:${c.id}`, text: `${c.cli}'s start screen · ${c.how}` } }));
+      .map((c) => ({ at: c.opened, row: { kind: "askend", id: `se:${c.id}`, text: `${c.cli}'s ${c.prompt ? "prompt" : "start screen"} · ${c.how}` } }));
     // Cards waiting on the person, in the timeline at their moment (DECISIONS, Chat): the
     // agent's question in place of its "Asked you" line, the rest by time.
     const cards = this.timelineCards();
@@ -2116,7 +2121,7 @@ export default class Chat extends View {
         // under its last row.
         if (!(working && i === items.length - 1) && out.length > first) {
           const bar = { id: `b:${x.id}`, of: x.id, target: x.text, text: x.text, side: "agent", at: x.at, pills: this.pills(x.id),
-            acts: ["annotate", "copy", ...(this.kind ? ["fork"] : [])] };
+            acts: ["annotate", "copy", ...(this.kind && this.kind !== "agy" ? ["fork"] : [])] };
           out[out.length - 1] = { ...out[out.length - 1], bar };
           out.push({ kind: "band", id: `ab:${x.id}`, bar });
         }
@@ -2260,7 +2265,7 @@ export default class Chat extends View {
 
   // Whose ask a card shows: the CLI's short name ("Claude asks").
   cli() {
-    return this.kind === "codex" ? "Codex" : "Claude";
+    return this.kind === "codex" ? "Codex" : this.kind === "agy" ? "Antigravity" : "Claude";
   }
 
   // The empty box's words: whom it writes to.

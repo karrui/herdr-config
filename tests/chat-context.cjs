@@ -334,6 +334,79 @@ test('recorded MCP execution identifies dynamically dispatched tools without a s
   assert.equal(resultText(JSON.stringify(calls[1]), 'exec-inner'), 'Ticket updated');
 });
 
+test('Antigravity: its log is found by the conversation it holds, and its steps read as a chat', (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require('node:fs');
+  const { tmpdir } = require('node:os');
+  const { join } = require('node:path');
+  const { spawnSync } = require('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'herdr agy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const id = '1f72ccfb-6e20-48e5-b617-2071a7fd7597', root = join(dir, '.gemini/antigravity-cli');
+  const logs = join(root, 'brain', id, '.system_generated/logs'), log = join(logs, 'transcript_full.jsonl');
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(dir, 'pgrep'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const { FIND, LOG, records, Conversation, summary, resultText } = load('mods/chat/log.js', ['FIND', 'LOG', 'records', 'Conversation', 'summary', 'resultText'], {});
+  const find = (held) => {
+    writeFileSync(join(dir, 'lsof'), `#!/bin/sh\nprintf 'n%s\\n' ${held.map((p) => `'${p}'`).join(' ')}\n`, { mode: 0o755 });
+    return spawnSync('sh', ['-c', FIND, 'chat', 'agy', '99999999'], { env: { ...process.env, HOME: dir, PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8' }).stdout.trim();
+  };
+  // Its presence lock names the conversation; in the sandbox it holds only the brain folder.
+  assert.equal(find([join(root, 'brain', 'aaaaaaaa-0000-0000-0000-000000000000'), join(root, 'presence', `${id}.lock`)]), 'pending');
+  writeFileSync(log, '');
+  assert.equal(find([join(root, 'presence', `${id}.lock`)]), log);
+  assert.equal(find([join(root, 'brain', id), join(root, 'brain', id, '.user_uploaded')]), log);
+  assert.equal(find([join(root, 'presence')]), '');
+
+  const at = '2026-12-04T05:10:40Z', step = (n, x) => ({ step_index: n, source: 'MODEL', status: 'DONE', created_at: at, ...x });
+  const lines = [
+    step(0, { source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nTidy notes.md\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>' }),
+    step(1, { type: 'PLANNER_RESPONSE', model: 'gemini-4-carbon-low', input_tokens: 100, output_tokens: 5, tool_calls: [
+      { name: 'run_command', args: { CommandLine: 'ls -la', toolSummary: 'List files' } },
+      { name: 'edit_file', args: { Path: '/w/notes.md', Target: 'alpha', Replacement: 'beta' } }] }),
+    step(2, { type: 'GENERIC', content: 'Created At: x\nCompleted At: x\nCommand exited with code 2.\n\nCommand output:\nnope\r\n' }),
+    step(3, { type: 'GENERIC', content: 'Created At: x\nMade 1 replacement' }),
+    step(4, { source: 'SYSTEM', type: 'ERROR_MESSAGE', error: 'API error (attempt 1): connection reset' }),
+    step(5, { type: 'PLANNER_RESPONSE', model: 'gemini-4-carbon-low', content: 'Done: `notes.md` says beta.' }),
+    step(6, { source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nAnd now?\n</USER_REQUEST>' }),
+    step(7, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'echo hi > hi.txt' } }] }),
+  ];
+  writeFileSync(log, lines.map((x) => JSON.stringify(x)).join('\n') + '\n');
+  const read = spawnSync('sh', ['-c', LOG, 'log', 'page', log, '999999999999999', '200'], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const conv = new Conversation('agy');
+  conv.feed(records(read.stdout).records);
+  assert.equal(JSON.stringify(conv.items.filter((x) => x.kind === 'user').map((x) => x.text)), JSON.stringify(['Tidy notes.md', 'And now?']));
+  assert.equal(JSON.stringify(conv.items.filter((x) => x.kind === 'agent').map((x) => x.text)), JSON.stringify(['Done: `notes.md` says beta.']));
+  assert.ok(!conv.items.some((x) => x.kind === 'error'), 'a retried request leaves no error once it goes on');
+  const [first, second] = conv.items.filter((x) => x.kind === 'tools');
+  // Results pair with calls in order; a command that exited non-zero failed.
+  assert.equal(JSON.stringify(first.steps.map((s) => [s.line, s.failed])), JSON.stringify([['List files: ls -la', true], ['Edited /w/notes.md', false]]));
+  assert.equal(summary(first.steps), 'Ran a command and edited a file');
+  assert.equal(conv.items.find((x) => x.kind === 'diff').lines.map((l) => l.t + l.s).join('|'), '-alpha|+beta');
+  assert.equal(conv.items.filter((x) => x.kind === 'turnend').length, 1);
+  // The last call has no result yet: the turn is under way, doing what it says.
+  assert.equal(second.steps[0].out, undefined);
+  assert.equal(conv.doing, 'Running echo hi > hi.txt');
+  assert.equal(conv.mid, true);
+  assert.equal(conv.meta.model, 'gemini-4-carbon-low');
+  assert.equal(resultText(JSON.stringify(lines[2]), 's1.0'), 'Command exited with code 2.\n\nCommand output:\nnope');
+});
+
+test('Antigravity blocked on a prompt in its session shows the prompt as a card, not its history', () => {
+  const { onScreen, prompt, readScreen } = load('mods/chat/screens.js', ['onScreen', 'prompt', 'readScreen'], { terminals: () => [] });
+  const blocked = (app) => ({ state: 'live', turn: 3, status: { app, state: 'blocked' } });
+  assert.equal(onScreen(blocked('antigravity')), true);
+  assert.equal(onScreen(blocked('claude-code')), false, 'Claude asks through its hook instead');
+  assert.equal(onScreen({ ...blocked('antigravity'), status: { app: 'antigravity', state: 'working' } }), false);
+  const screen = ['> Fetch https://example.com', '', '● Ran (curl https://example.com)', '', 'Command', '─'.repeat(60), '',
+    'Requesting permission for:', '   echo hello > hello.txt', '', 'Run this command?', '> 1. Yes, run command',
+    "  2. Yes, and always allow in this conversation for commands that start with 'echo hello > hello.txt'", '  3. No, cancel', '',
+    '  ↑/↓ Navigate · tab Amend'].join('\n');
+  const s = readScreen(prompt(screen));
+  assert.equal(s.words, 'Requesting permission for:\necho hello > hello.txt\n\nRun this command?');
+  assert.equal(JSON.stringify(s.choices.map((c) => c.label)), JSON.stringify(['Yes, run command', "Yes, and always allow in this conversation for commands that start with 'echo hello > hello.txt'", 'No, cancel']));
+});
+
 test('Codex user attachments become image previews and survive conversation storage', () => {
   const { Conversation } = load('mods/chat/log.js', ['Conversation'], {});
   const conv = new Conversation('codex');

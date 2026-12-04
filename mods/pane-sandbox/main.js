@@ -18,7 +18,7 @@ const CHAT = "chat", LABEL = "herdr.chat";
 // When a toggle last swapped a pane (every copy of this build shares it).
 let lastSwap = 0;
 // The chat reads Claude Code's and Codex's own session logs; other programs have no chat.
-const chatty = (p) => Boolean(p?.terminal) && ["claude-code", "codex"].includes(p.app);
+const chatty = (p) => Boolean(p?.terminal) && ["claude-code", "codex", "antigravity"].includes(p.app);
 // The agent a chat pane shows, and the chat pane showing an agent.
 const agentOf = (chat) => terminals().find((x) => x.labels?.[LABEL] === chat && x.state === "live") ?? null;
 const chatOf = (terminal) => {

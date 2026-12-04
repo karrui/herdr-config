@@ -1,8 +1,10 @@
 // Finding an agent's own session log and reading it as a conversation.
 // Claude Code: ~/.claude/sessions/<pid>.json names the session its process writes, so the
 // log is ~/.claude/projects/*/<sessionId>.jsonl. Codex keeps its rollout file open, so the
-// file is whatever rollout-*.jsonl its process (or a child) holds. Both are exact: no
-// guessing by folder or time, so two agents in one folder never get mixed up.
+// file is whatever rollout-*.jsonl its process (or a child) holds. Antigravity (agy) keeps
+// presence/<conversation>.lock open for the conversation it is in, and writes that one's steps
+// to brain/<conversation>/.system_generated/logs/transcript_full.jsonl as each finishes. All
+// exact: no guessing by folder or time, so two agents in one folder never get mixed up.
 
 import { home } from "herdr";
 import { providerEvents } from "./adapters.js";
@@ -23,6 +25,15 @@ for p in "$pid" $(kids "$pid"); do
     [ -n "$id" ] || continue
     for f in "$HOME"/.claude/projects/*/"$id".jsonl; do [ -f "$f" ] && { echo "$f"; exit 0; }; done
     echo "pending"; exit 0
+  elif [ "$kind" = agy ]; then
+    # In Herdr's sandbox it holds no lock, only the conversation's brain folder (ponytail: the
+    # first it holds; one it left by /clear may still be open there).
+    l=$(lsof -p "$p" -Fn 2>/dev/null)
+    id=$(printf '%s\\n' "$l" | sed -n 's|^n.*/antigravity-cli/presence/\\([0-9a-fA-F-]*\\)\\.lock$|\\1|p' | head -1)
+    [ -n "$id" ] || id=$(printf '%s\\n' "$l" | sed -n 's|^n.*/antigravity-cli/brain/\\([0-9a-fA-F-]\\{36\\}\\)$|\\1|p' | head -1)
+    [ -n "$id" ] || continue
+    f="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript_full.jsonl"
+    [ -f "$f" ] && echo "$f" || echo "pending"; exit 0
   else
     if [ -d "/proc/$p/fd" ]; then
       f=$(for d in /proc/$p/fd/*; do readlink "$d"; done 2>/dev/null | grep '/rollout-.*\\.jsonl$')
@@ -58,6 +69,18 @@ BEGIN { pos = base; first = base; msgs = 0; mine = side ? "\"isSidechain\":true"
   head = substr(line, 1, 400)
   claude = index(head, mine) && index(line, "\"type\":\"user\",\"message\"")
   codex = index(head, "\"type\":\"response_item\"")
+  agy = substr(line, 1, 14) == "{\"step_index\":"
+  # Antigravity: a step a line. A tool result is a step of its own after the reply that made
+  # the call, naming no call: its step number goes as R "s<n>" (Conversation.agy() pairs them
+  # in order), "!" when it failed (an error step, or a command that exited non-zero).
+  if (agy && !index(head, "\"type\":\"USER_INPUT\"") && !index(head, "\"type\":\"PLANNER_RESPONSE\"") && !index(head, "\"type\":\"ERROR_MESSAGE\"")) {
+    if (count || !index(head, "\"source\":\"MODEL\"")) next
+    n = substr(line, 15, 12); sub(/[^0-9].*/, "", n)
+    err = index(head, "\"status\":\"ERROR\"") || index(head, "\"status\":\"CANCELED\"") || index(head, "\"status\":\"INTERRUPTED\"")
+    if (match(substr(line, 1, 1000), /Command exited with code -?[0-9]+/) && substr(substr(line, 1, 1000), RSTART, RLENGTH) !~ / 0$/) err = 1
+    print off "\tR\ts" n (err ? "!" : "")
+    next
+  }
   # Codex records the actual MCP calls made inside code mode, including dynamic dispatch.
   # Keep only names and status here; results stay at this byte offset for expansion.
   if (index(head, "\"type\":\"event_msg\"") && index(line, "\"type\":\"item_completed\"") && index(line, "\"type\":\"McpToolCall\"")) {
@@ -112,7 +135,10 @@ BEGIN { pos = base; first = base; msgs = 0; mine = side ? "\"isSidechain\":true"
     next
   }
   keep = 0
-  if (index(head, mine)) {
+  if (agy) {
+    keep = 1
+    if (index(head, "\"type\":\"USER_INPUT\"") || (index(head, "\"type\":\"PLANNER_RESPONSE\"") && index(line, "\"content\":\""))) msgs++
+  } else if (index(head, mine)) {
     if (index(line, "\"type\":\"user\",\"message\"") || index(line, "\"type\":\"assistant\",\"uuid\"") || (index(line, "\"type\":\"attachment\",\"uuid\"") && index(line, "\"queued_command\"")) || index(head, "\"subtype\":\"turn_duration\"") || index(head, "\"subtype\":\"compact_boundary\"") || index(head, "\"subtype\":\"api_error\"")) keep = 1
   } else if (index(head, "\"type\":\"response_item\"")) {
     # Reasoning only when it says something: most is encrypted, its summary empty.
@@ -123,17 +149,17 @@ BEGIN { pos = base; first = base; msgs = 0; mine = side ? "\"isSidechain\":true"
     keep = 1
   }
   if (!keep) next
-  if (index(line, "\"type\":\"text\"") || index(line, "\"role\":\"user\",\"content\":\"") || index(head, "\"type\":\"message\"")) msgs++
+  if (!agy && (index(line, "\"type\":\"text\"") || index(line, "\"role\":\"user\",\"content\":\"") || index(head, "\"type\":\"message\""))) msgs++
   if (count) next
   gsub(/"data":"[^"]*"/, "\"data\":\"\"", line)
   gsub(/"image_url":"data:[^"]*"/, "\"image_url\":\"\"", line)
   if (codex && index(head, "\"type\":\"reasoning\"")) gsub(/"encrypted_content":"[^"]*"/, "\"encrypted_content\":\"\"", line)
-  big = (index(line, "\"tool_use\"") || index(head, "_call\"")) ? 32768 : 262144
+  big = (index(line, "\"tool_use\"") || index(head, "_call\"") || (agy && index(line, "\"tool_calls\""))) ? 32768 : 262144
   if (length(line) > big) {
     nm = ""
     if (match(line, /"name":"[^"]*"/)) nm = substr(line, RSTART + 8, RLENGTH - 9)
     # A call too big to send: its name and its small fields (what the working line says).
-    n = split("file_path notebook_path description command pattern url query path activeForm", ks, " ")
+    n = split("file_path notebook_path description command pattern url query path activeForm Path CommandLine toolSummary", ks, " ")
     for (k = 1; k <= n; k++) if (match(line, "\"" ks[k] "\":\"[^\"]*")) nm = nm "\037" ks[k] "=" substr(line, RSTART + length(ks[k]) + 4, (RLENGTH - length(ks[k]) - 4 > 200) ? 200 : RLENGTH - length(ks[k]) - 4)
     print off "\tT\t" nm
     next
@@ -511,6 +537,54 @@ function codexStep(name, args) {
   return { kind: "tool", line: `Used ${name}`, doing: `Using ${name}` };
 }
 
+// Antigravity's tool calls. Its log names them (write_file, edit_file, read_file) apart from its
+// model's tool list (write_to_file, replace_file_content, view_file): either way. Arguments are
+// TitleCase; the first of a few names that is there.
+function agyStep(name, args) {
+  const a = args && typeof args === "object" ? args : {};
+  const get = (...ks) => ks.map((k) => a[k]).find((v) => v != null && v !== "");
+  const path = get("Path", "AbsolutePath", "TargetFile", "File", "DirectoryPath", "SearchPath", "SearchDirectory");
+  if (name === "run_command") {
+    const cmd = String(get("CommandLine", "Command") ?? "");
+    const label = get("toolSummary"), wait = waitWords(cmd, label);
+    return { kind: "run", line: label ? `${label}: ${clip(cmd, 80)}` : `Ran ${clip(cmd, 80)}`, label: label || "Ran", cmd: cmd.split("\n")[0],
+      doing: wait ?? (label || `Running ${cmdWords(cmd)}`), waiting: Boolean(wait) };
+  }
+  if (/^(write_file|write_to_file)$/.test(name)) {
+    const content = get("Content", "CodeContent");
+    return { kind: "edit", line: `Wrote ${short(path)}`, doing: `Writing ${base(path)}`,
+      diffs: path && content !== undefined ? [diffOf(path, String(content).replace(/\n$/, "").split("\n").map((s) => ({ t: "+", s })))] : [] };
+  }
+  if (/^(edit_file|replace_file_content|multi_replace_file_content|sed_file)$/.test(name)) {
+    const edits = [a.Edits, a.ReplacementChunks].find(Array.isArray) ?? [a];
+    const lines = edits.flatMap((e, k) => {
+      const from = e?.Target ?? e?.TargetContent ?? e?.OldString, to = e?.Replacement ?? e?.ReplacementContent ?? e?.NewString;
+      return from == null && to == null ? [] : [...(k ? [{ t: "@", s: "" }] : []), ...lineDiff(from ?? "", to ?? "")];
+    });
+    return { kind: "edit", line: `Edited ${short(path)}`, doing: `Editing ${base(path)}`, diffs: path && lines.length ? [diffOf(path, lines)] : [] };
+  }
+  if (/^(read_file|view_file|view_file_outline|view_code_item|read_notebook)$/.test(name)) return { kind: "read", line: `Read ${short(path)}`, doing: `Reading ${base(path)}` };
+  if (name === "list_dir") return { kind: "read", line: `Listed ${short(path)}`, doing: `Listing ${base(path)}` };
+  if (name === "grep_search") return { kind: "search", line: `Searched for “${clip(get("Query", "Pattern"), 50)}”`, doing: `Searching for “${clip(get("Query", "Pattern"), 40)}”` };
+  if (name === "find_by_name") return { kind: "search", line: `Looked for ${clip(get("Pattern", "Query"), 60)}`, doing: `Looking for ${clip(get("Pattern", "Query"), 40)}` };
+  if (name === "search_web") return { kind: "web", line: `Searched the web for “${clip(get("query", "Query"), 60)}”`, doing: `Searching the web for “${clip(get("query", "Query"), 40)}”` };
+  if (name === "read_url_content") return { kind: "web", line: `Opened ${clip(get("Url", "url"), 80)}`, doing: `Reading ${host(get("Url", "url"))}` };
+  if (/^(invoke_subagent|browser_subagent)$/.test(name)) {
+    const task = clip(get("Task", "Prompt", "Description", "toolSummary"), 70);
+    return { kind: "agent", line: `Asked a helper${task ? `: ${task}` : ""}`, doing: "Waiting for a helper", waiting: true };
+  }
+  if (name === "call_mcp_tool") return { kind: "mcp", line: `Used ${get("ServerName", "Server") ?? "MCP"}: ${get("ToolName", "Tool") ?? "a tool"}`, doing: `Using ${get("ToolName", "Tool") ?? "an MCP tool"}` };
+  if (name === "ask_question") {
+    const q = (Array.isArray(a.questions) ? a.questions : []).map((x) => x?.question).filter(Boolean);
+    return { kind: "tool", line: q.length ? `Asked you: ${clip(q.join(" · "), 80)}` : "Asked you a question", doing: "Asking you something", waiting: true };
+  }
+  if (/^(wait|wait_5_seconds|command_status)$/.test(name)) return { kind: "tool", line: `Used ${name}`, doing: "Waiting", waiting: true };
+  return { kind: "tool", line: `Used ${name}`, doing: get("toolSummary") ? clip(get("toolSummary"), 60) : `Using ${name}` };
+}
+// What the person typed, from an Antigravity user step: the words in <USER_REQUEST>, without
+// the context it adds (the time, settings changes).
+const agyUser = (c) => cleanUser(/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(String(c ?? ""))?.[1] ?? String(c ?? ""));
+
 // show-your-work's tools (an MCP server or a plugin's): show_image, show_video.
 const SHOW = /show[-_]your[-_]work__show_(image|video)$/;
 // One of its calls, as its player shows it (each field as its tool describes it): the picture or
@@ -603,6 +677,8 @@ export class Conversation {
     // The turn is under way: the agent has acted and not finished (its last call is out, or
     // Codex's turn has had steps). A message of yours now steers it.
     this.mid = false;
+    // Antigravity's calls still waiting for their result steps, oldest first (agy()).
+    this.agyOpen = [];
   }
 
   retrying(off, text) {
@@ -879,8 +955,9 @@ export class Conversation {
         const async = ids.includes("ASYNC");
         for (const raw of ids) {
           if (raw === "ASYNC") continue;
-          // (A failed call's id ends in "!": LOG.)
-          const id = raw.replace(/!$/, "");
+          // (A failed call's id ends in "!": LOG.) Antigravity's result is the next one due.
+          const id = /^s\d+!?$/.test(raw) && this.kind === "agy" ? this.agyOpen.shift() : raw.replace(/!$/, "");
+          if (id === undefined) continue;
           // A helper that answered (not one launched to run on its own) is done.
           const h = this.helpers.get(id);
           if (h && !async) h.done = true;
@@ -892,12 +969,13 @@ export class Conversation {
         // A call too big to send whole: its name and small fields ("file_path=…").
         const [name, ...fields] = r.data.split("\x1f");
         const input = Object.fromEntries(fields.map((f) => { const i = f.indexOf("="); let v = f.slice(i + 1); try { v = JSON.parse(`"${v.replace(/\\$/, "")}"`); } catch {} return [f.slice(0, i), v]; }));
-        if (name) { this.mid = true; this.step(`big${r.off}`, r.off, claudeStep(name, input) ?? { kind: "tool", line: `Used ${name}`, doing: "Working" }); }
+        if (name && this.kind === "agy") { this.mid = true; this.agyOpen.push(`big${r.off}`); this.step(`big${r.off}`, r.off, agyStep(name, input)); }
+        else if (name) { this.mid = true; this.step(`big${r.off}`, r.off, claudeStep(name, input) ?? { kind: "tool", line: `Used ${name}`, doing: "Working" }); }
         continue;
       }
       const l = parse(r.data);
       if (!l || typeof l !== "object") continue;
-      if (this.kind === "codex") this.codex(l, r.off); else this.claude(l, r.off);
+      if (this.kind === "codex") this.codex(l, r.off); else if (this.kind === "agy") this.agy(l, r.off); else this.claude(l, r.off);
     }
   }
 
@@ -1041,6 +1119,49 @@ export class Conversation {
         }
       }
     }
+  }
+
+  // Antigravity's steps (LOG sends its replies, your messages and its errors; tool results
+  // come as R). Its log has no turn end: a reply that calls nothing ends the turn.
+  agy(l, off) {
+    const at = time(l.created_at);
+    if (l.type === "ERROR_MESSAGE") {
+      const text = String(l.error ?? l.content ?? "The agent's turn failed.");
+      // "API error (attempt 1): …": it tries again by itself.
+      if (/\(attempt \d+\)/.test(text)) this.retrying(off, text.replace(/^API error \(attempt (\d+)\):\s*/, "Retrying $1 · "));
+      else { this.failed(off, text); this.mid = false; }
+      return;
+    }
+    this.resume();
+    if (l.type === "USER_INPUT") {
+      // Its own (a background task waking it, a hook) is not yours.
+      if (l.source !== "USER_EXPLICIT") return;
+      const u = agyUser(l.content);
+      if (u) this.user(`u${off}`, { ...u, at });
+      return;
+    }
+    if (l.type !== "PLANNER_RESPONSE") return;
+    if (l.model) {
+      const used = (l.input_tokens ?? 0) + (l.cache_read_tokens ?? 0) + (l.output_tokens ?? 0);
+      this.meta = { ...this.meta, model: l.model, used: used || this.meta.used, at };
+    }
+    if (typeof l.thinking === "string" && l.thinking.trim()) this.push({ kind: "thought", id: `th${off}`, text: l.thinking.trim(), at });
+    const said = typeof l.content === "string" ? this.agentText(l.content) : "";
+    if (said) {
+      const item = { kind: "agent", id: `a${off}`, mid: `s${l.step_index}`, text: said, at };
+      const pics = pictures(said);
+      if (pics.length) item.paths = pics;
+      this.push(item);
+    }
+    const calls = Array.isArray(l.tool_calls) ? l.tool_calls : [];
+    calls.forEach((c, k) => {
+      const id = `s${l.step_index}.${k}`;
+      this.agyOpen.push(id);
+      this.step(id, off, agyStep(String(c?.name ?? ""), c?.args));
+      if (c?.name === "run_command" && ARTIFACT.test(String(c.args?.CommandLine ?? ""))) this.push({ kind: "artifact", id: `art${off}.${k}`, at });
+    });
+    this.mid = calls.length > 0;
+    if (!calls.length && l.status === "DONE") { this.agyOpen = []; this.open.clear(); this.doing = null; this.push({ kind: "turnend", id: `te${off}`, at }); }
   }
 
   codex(l, off) {
@@ -1208,6 +1329,8 @@ export function resultText(line, id) {
     if (text === null && l.payload?.item?.result) text = codeModeOutput([{ text: JSON.stringify(l.payload.item.result) }]);
     const o = l.payload?.output;
     if (text === null && o !== undefined) text = typeof o === "string" ? o : Array.isArray(o) ? codeModeOutput(o) : String(o?.output ?? o?.content ?? JSON.stringify(o));
+    // Antigravity's result step, without the times it starts with.
+    if (text === null && l.step_index !== undefined) text = String(l.content ?? l.error ?? "").replace(/^(Created|Completed) At: .*\n/gm, "").replace(/\r/g, "");
   } else {
     // Cut short: take the first string after its content key, up to the cut.
     const m = /"(?:content|text|output)":"((?:[^"\\]|\\.)*)/.exec(line);

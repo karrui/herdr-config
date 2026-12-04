@@ -65,10 +65,20 @@ async function codex() {
     .map(([key, pct, reset]) => ({ key, name: windowName(key), pct, reset })) };
 }
 
+// agy's limits are per model group; a group agy doesn't track yet has none.
+async function agy() {
+  const r = await execFile("python3", [`${DIR}/account-limits`, "agy"]).catch(() => null);
+  let u = null;
+  try { u = JSON.parse(r?.stdout.trim() || "null"); } catch {}
+  return u && { at: u.at, windows: (u.groups ?? []).flatMap((g) => [["five_hour", g.five, g.five_reset], ["seven_day", g.week, g.week_reset]]
+    .filter(([, pct]) => pct != null).map(([key, pct, reset]) => ({ key: `${key}-${g.id}`, name: `${windowName(key)}, ${g.name}`, pct, reset }))) };
+}
+
 export default class Usage extends View {
   init(_props, cx) {
     this.claude = undefined; // undefined: reading, null: no reading
     this.codex = undefined;
+    this.agy = undefined;
     this.load(cx);
     cx.timer.every(EVERY, (cx) => { if (window()?.active) this.load(cx); });
     // "3m ago" and resets that have passed move with the clock.
@@ -83,7 +93,7 @@ export default class Usage extends View {
 
   load(cx) {
     cx.spawn(async (cx) => {
-      [this.claude, this.codex] = await Promise.all([claude(), codex()]);
+      [this.claude, this.codex, this.agy] = await Promise.all([claude(), codex(), agy()]);
       cx.notify();
     });
   }
@@ -120,12 +130,14 @@ export default class Usage extends View {
       .child(h_flex().h(36).flex_none().pl(14).pr(6).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().font_semibold().child("Usage limits"))
         .child(div().id("usage-refresh").size(24).flex().items_center().justify_center().rounded(6).cursor_pointer()
-          .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Read account limits (Codex cached for 1 minute; Claude for 3 minutes)")
+          .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Read account limits (Codex and Antigravity cached for 1 minute; Claude for 3 minutes)")
           .on_click((_e, cx) => this.load(cx)).child(svg("mods/menu-hooks/rotate-ccw.svg").size(13))))
       .child(this.section("claude", "Claude Code", "icons/claude.svg", this.claude,
         "No reading yet. Check your Claude Code sign-in; account limits refresh automatically.", t))
       .child(div().h(1).mx(14).bg(t.border))
       .child(this.section("codex", "Codex", "icons/codex.svg", this.codex, "No reading yet. Check your Codex sign-in; account limits refresh automatically.", t))
+      .child(div().h(1).mx(14).bg(t.border))
+      .child(this.section("agy", "Antigravity", "icons/antigravity.svg", this.agy, "No reading yet. Check your agy sign-in; account limits refresh automatically.", t))
       .child(div().flex_1())
       // Where the tokens went, by model and day, from the agents' session logs.
       .child(h_flex().id("usage-insights").flex_none().h(36).mx(6).mb(6).px(8).gap(8).items_center().rounded(7).cursor_pointer()

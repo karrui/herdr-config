@@ -1,0 +1,28 @@
+#!/bin/bash
+# agy's statusLine command (agent/launch sets it for agy started in Herdr). Fed agy's status line
+# payload on stdin, saves this terminal's context and model to agy/<terminal>.json for the footer
+# (outside a Herdr terminal it saves nothing), then prints the line agy shows without a custom
+# one, which this replaces.
+payload=$(cat)
+if [ -n "$HC_TERMINAL_ID" ]; then
+  dir="$(cd "$(dirname "$0")" && pwd)/agy"
+  out="$dir/$HC_TERMINAL_ID.json"
+  mkdir -p "$dir"
+  printf '%s' "$payload" | /usr/bin/jq -c '{
+    at: (now | floor),
+    session: (.conversation_id // null | if . == "" then null else . end),
+    model: (.model.display_name // null),
+    ctx: (.context_window.used_percentage // null),
+    ctx_tokens: (.context_window.total_input_tokens // null),
+    ctx_size: (.context_window.context_window_size // null | if . == 0 then null else . end),
+    plan: (.plan_tier // null)
+  }' > "$out.tmp" 2>/dev/null && mv "$out.tmp" "$out"
+fi
+# "? for shortcuts" left, "auto · Gemini 4 Neon · low" right, dimmed, as agy draws it.
+printf '%s' "$payload" | /usr/bin/jq -rj '
+  ([.cycle_mode, (.model.display_name // empty | sub(" \\([^)]*\\)$"; "")), .model.effort]
+    | map(select(. != null and . != "")) | join(" · ")) as $right
+  | "? for shortcuts" as $left
+  | ((.terminal_width // 80) - ($left | length) - ($right | length)) as $gap
+  | "\u001b[2m" + $left + (" " * ([$gap, 1] | max)) + $right + "\u001b[0m"' 2>/dev/null
+exit 0

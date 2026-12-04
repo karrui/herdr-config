@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read Codex and Claude account limits, cached across Herdr views."""
+"""Read Codex, Claude and Antigravity (agy) account limits, cached across Herdr views."""
 from datetime import datetime
 import fcntl
 import json
@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -127,6 +128,50 @@ def claude_reading(result):
             "week_reset": limits.get("seven_day", {}).get("resets_at")}
 
 
+def agy_query():
+    # Herdr's PATH may lack ~/.local/bin, where agy's installer puts it.
+    agy = shutil.which("agy") or str(Path.home() / ".local/bin/agy")
+    result = subprocess.run([agy, "usage", "--json"], capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
+    if result.returncode != 0:
+        raise ValueError("agy could not read account limits")
+    return json.loads(result.stdout)
+
+
+def agy_time(value):
+    try:
+        reset = datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return reset if reset > 0 else None
+
+
+# agy groups models that share a 5-hour and a weekly limit ("Gemini Models", "Claude and GPT
+# models"). A group it doesn't track yet reports 100% left with a 1970 reset: no reading.
+def agy_reading(result):
+    groups = []
+    for group in ((result.get("command") or {}).get("data") or {}).get("groups") or []:
+        if not isinstance(group, dict):
+            continue
+        # "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, ..."
+        listed = (group.get("description") or "").partition(":")[2]
+        # "Gemini Models" -> "Gemini", to fit beside a limit's name.
+        name = (group.get("name") or "").removesuffix(" Models").removesuffix(" models") or None
+        entry = {"id": None, "name": name, "models": [m.strip() for m in listed.split(",") if m.strip()],
+                 "five": None, "five_reset": None, "week": None, "week_reset": None}
+        for bucket in group.get("buckets") or []:
+            if not isinstance(bucket, dict):
+                continue
+            entry["id"] = entry["id"] or (bucket.get("id") or "").rsplit("-", 1)[0] or None  # "gemini-5h" -> "gemini"
+            key = {"5h": "five", "weekly": "week"}.get(bucket.get("window"))
+            left, reset = bucket.get("remaining_fraction"), agy_time(bucket.get("reset_time"))
+            if key and reset and type(left) in (int, float) and math.isfinite(left) and 0 <= left <= 1:
+                entry[key], entry[key + "_reset"] = round((1 - left) * 100, 2), reset
+        groups.append(entry)
+    if not any(g["five"] is not None or g["week"] is not None for g in groups):
+        raise ValueError("No agy limits")
+    return {"at": int(time.time()), "source": "api", "groups": groups}
+
+
 def main(provider):
     home = Path(os.environ.get("HERDR_APP_HOME", Path.home() / ".config/herdr-app"))
     path = home / f"data/usage/{provider}-limits.json"
@@ -143,7 +188,9 @@ def main(provider):
         if time.time() - cache.get("checked", 0) >= interval:
             checked = time.time()
             try:
-                cache["data"] = claude_reading(claude_query()) if provider == "claude" else reading(query())
+                read = {"claude": lambda: claude_reading(claude_query()), "agy": lambda: agy_reading(agy_query()),
+                        "codex": lambda: reading(query())}[provider]
+                cache["data"] = read()
             except urllib.error.HTTPError as error:
                 if error.code == 429:
                     try:
@@ -152,7 +199,7 @@ def main(provider):
                         retry = 0
                     checked += max(600, retry) - interval
                 error.close()
-            except (OSError, ValueError, KeyError, TypeError, EOFError, TimeoutError):
+            except (OSError, ValueError, KeyError, TypeError, EOFError, TimeoutError, subprocess.TimeoutExpired):
                 pass  # Keep the original timestamp so a failed refresh never looks fresh.
             cache["checked"] = checked
             with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
@@ -164,7 +211,7 @@ def main(provider):
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) == 2 and sys.argv[1] in ("codex", "claude"):
+        if len(sys.argv) == 2 and sys.argv[1] in ("codex", "claude", "agy"):
             main(sys.argv[1])
     except OSError:
         pass  # The caller can still use session logs if caching is unavailable.

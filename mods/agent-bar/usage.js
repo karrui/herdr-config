@@ -1,5 +1,5 @@
-// Context comes from Claude's status line or Codex's rollout. Account limits use
-// shared API caches, with session reports as fallback. Both give
+// Context comes from Claude's or agy's status line, or Codex's rollout. Account limits use
+// shared API caches, with session reports as fallback. All give
 // { model, ctx, ctx_tokens, ctx_size, five, five_reset, week, week_reset, cost? }.
 // herdr's exec takes an argv list and never goes through a shell.
 import { exec as execFile, appHome, readTextFile } from "herdr";
@@ -9,10 +9,12 @@ import { chatAgents } from "./parked.js";
 
 export const DIR = `${appHome()}/usage`;
 export const CLAUDE = `${DIR}/claude`;
+export const AGY = `${DIR}/agy`;
+const APPS = ["claude-code", "codex", "antigravity"];
 
 // Agents parked behind a chat pane aren't in agents(): chatAgents() adds them back.
 export function agentAt(address) {
-  return [...agents(), ...chatAgents()].find(a => a.address === address && (a.app === "claude-code" || a.app === "codex")) ?? null;
+  return [...agents(), ...chatAgents()].find(a => a.address === address && APPS.includes(a.app)) ?? null;
 }
 
 // Keep session context and cost; prefer the API cache over limits repeated by a status line.
@@ -32,9 +34,25 @@ async function claudeUsage(address) {
   return { ...own, five, five_reset, week, week_reset, limits, source, limits_at: latest.at };
 }
 
+// agy's limits are per model group ("Gemini Models", "Claude and GPT models"): the group of the
+// model its status line last reported, else Gemini's.
+async function agyUsage(address) {
+  const [own, r] = await Promise.all([readTextFile(`${AGY}/${address}.json`).then(JSON.parse).catch(() => null),
+    execFile("python3", [`${DIR}/account-limits`, "agy"]).catch(() => null)]);
+  let api = null;
+  try { api = JSON.parse(r?.stdout.trim() || "null"); } catch {}
+  const groups = api?.groups ?? [];
+  const model = own?.model ?? "";
+  const g = groups.find(g => g.models?.some(m => model.startsWith(m))) ?? groups.find(g => g.id === "gemini") ?? groups[0];
+  if (!g) return own;
+  const { five, five_reset, week, week_reset } = g;
+  return { ...own, five, five_reset, week, week_reset, group: g.name, source: api.source, limits_at: api.at };
+}
+
 export async function loadUsage(agent) {
   try {
     if (agent?.app === "claude-code") return await claudeUsage(agent.address);
+    if (agent?.app === "antigravity") return await agyUsage(agent.address);
     if (agent?.app === "codex") {
       const pid = terminals().find(t => t.address === agent.address)?.pid;
       const u = JSON.parse((await execFile(`${DIR}/codex-usage`, [String(pid)])).stdout.trim() || "null");

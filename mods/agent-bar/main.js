@@ -5,7 +5,7 @@ import { exec as execFile, theme, focused, window, watchFolder, openOverlay, clo
 import { terminals, inRender } from "./live.js";
 import * as fs from "fs/promises";
 import { DIR as SANDBOX_DIR, BLOCKED, runOf, loadBlocked, loadRules, allowed, denied, needsWrite, splitPath, allowUpTo, openSandboxLists } from "./sandbox.js";
-import { CLAUDE, agentAt, loadUsage, usageKey, tokens, resetAt, level, limitShown } from "./usage.js";
+import { CLAUDE, AGY, agentAt, loadUsage, usageKey, tokens, resetAt, level, limitShown } from "./usage.js";
 
 const ICON = "mods/agent-bar/shield.svg";
 const POPOVER_WIDTH = 300;
@@ -32,11 +32,11 @@ export default class AgentBar extends View {
     });
     cx.spawn(async cx => {
       await fs.mkdir(BLOCKED, { recursive: true });
-      await fs.mkdir(CLAUDE, { recursive: true });
+      await Promise.all([fs.mkdir(CLAUDE, { recursive: true }), fs.mkdir(AGY, { recursive: true })]);
       this.refresh(cx);
       for (;;) {
-        // ponytail: one watch on the app folder covers both feeds; a reload costs one awk or file read.
-        try { await Promise.race([watchFolder(BLOCKED), watchFolder(CLAUDE)]); } catch { return; }
+        // ponytail: one watch per feed folder; a reload costs one awk or file read.
+        try { await Promise.race([watchFolder(BLOCKED), watchFolder(CLAUDE), watchFolder(AGY)]); } catch { return; }
         this.refresh(cx);
       }
     });
@@ -204,8 +204,9 @@ export default class AgentBar extends View {
       .when(!u, el => el.child(div().px(18).py(14).text_color(t.dim).child("No reading yet. Check your agent's sign-in; account limits refresh automatically.")))
       .when(u?.ctx != null, el => el.child(this.meter("m-ctx", "Context", u.ctx, "this conversation",
         u.ctx_tokens != null && u.ctx_size ? `${tokens(u.ctx_tokens)} / ${tokens(u.ctx_size)} tokens` : "")).child(rule()))
-      .when(u?.five != null, el => el.child(this.limitMeter("m-five", "Session", "rolling 5 hours", u.five, u.five_reset, u.limits_at)))
-      .when(u?.week != null, el => el.child(this.limitMeter("m-week", "Weekly", "rolling 7 days", u.week, u.week_reset, u.limits_at)))
+      // agy's limits are its model group's: "Gemini, 5 hours".
+      .when(u?.five != null, el => el.child(this.limitMeter("m-five", "Session", u.group ? `${u.group}, 5 hours` : "rolling 5 hours", u.five, u.five_reset, u.limits_at)))
+      .when(u?.week != null, el => el.child(this.limitMeter("m-week", "Weekly", u.group ? `${u.group}, 7 days` : "rolling 7 days", u.week, u.week_reset, u.limits_at)))
       .when(u?.cost != null, el => el.child(rule()).child(v_flex().px(18).py(12).gap(4)
         .child(h_flex().justify_between().child(div().text_color(t.foreground).child("Would have cost"))
           .child(div().font_semibold().text_color(t.foreground).child(`$${u.cost.toFixed(2)}`)))
@@ -214,7 +215,7 @@ export default class AgentBar extends View {
           : "at API rates this session. Your plan covers it."))))
       .child(rule())
       .child(div().px(18).py(12).text_size(12).text_color(t.dim).child(u?.source === "api"
-        ? `Account limits refresh every ${agent?.app === "codex" ? "minute" : "3 minutes"}. Context is per conversation.`
+        ? `Account limits refresh every ${agent?.app === "claude-code" ? "3 minutes" : "minute"}. Context is per conversation.`
         : "Reported by the agent as it works."));
   }
 

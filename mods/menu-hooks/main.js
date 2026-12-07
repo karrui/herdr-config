@@ -11,13 +11,13 @@ import { terminals, spaces, panes, agents, inRender } from "./live.js";
 import { chatAgents } from "./parked.js";
 
 // Restarts an agent (sandbox/agent-restart) on its own machine: another machine's gets the
-// script sent with bash -c, as the chat sends restart.sh, and the session its chat shows, since
-// only this computer has the status line feed that names it.
-async function restartAgent(address, mode) {
+// script (read when the menu opens) sent with bash -c, as the chat sends restart.sh, and the
+// session its chat shows, since only this computer has the status line feed that names it.
+// It starts at once: the menu closes as it does, and a closed menu's pending calls are dropped.
+function restartAgent(address, mode, script) {
   const at = address.indexOf("/");
   if (at < 0) return execFile(`${appHome()}/sandbox/agent-restart`, [address, mode]);
-  const script = await readTextFile(`${appHome()}/sandbox/agent-restart`);
-  if (!script) throw new Error("The restart script is missing.");
+  if (!script) return Promise.resolve({ code: 1, stderr: "The restart script is missing." });
   const session = shared("chat.subagents")?.[address]?.session ?? "";
   return execFile("bash", ["-c", `export HERDR_RESTART_DIR="\${HERDR_APP_HOME:-$HOME/.config/herdr-app}/sandbox" HERDR_RESTART_SESSION="$1"; shift\n${script}`,
     "agent-restart", session, address.slice(at + 1), mode], { on: address.slice(0, at) });
@@ -156,6 +156,7 @@ function shortcut(name, args) {
 export default class Menu extends View {
   init(_props, cx) {
     this.at = 0;
+    readTextFile(`${appHome()}/sandbox/agent-restart`).then((text) => { this.restartScript = text; }).catch(() => {});
     this.git = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -176,7 +177,7 @@ export default class Menu extends View {
     // Its chat, if it shows one, says it's restarting until the new agent is up (mods/chat).
     if (it[1] === "restart") setShared("chat.restarting", { terminal: it[2].address, at: Date.now() });
     if (it[1] === "restart")
-      restartAgent(it[2].address, it[2].mode)
+      restartAgent(it[2].address, it[2].mode, this.restartScript)
         .catch((e) => ({ code: 1, stderr: String(e) }))
         .then((r) => r.code === 0 || notify({ title: "Couldn't restart the agent", body: r.stderr.trim(), level: "error" }));
     // Killed and removed in one process: it outlives this menu, which closes now.

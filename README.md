@@ -309,15 +309,13 @@ sudo dnf install -y libatomic git jq zsh
 
 `ripgrep` (the `rg` command) and `gh` are not in that machine's configured Amazon Linux repositories. Install their official release binaries into `~/.local/bin`; sign in with `gh auth login` on the remote host for PR badges and private repositories. PR badges and worktree fetches load the target user's login/interactive shell, including Bash's `.bashrc` authorization. No Bun installation on the VPS is needed for the remote chat runtime.
 
-Copy the runtime files from this checkout (replace `YOUR_HOST` with its SSH destination):
+Install the runtime from this checkout (replace `YOUR_HOST` with its SSH destination):
 
 ```sh
-ssh YOUR_HOST 'mkdir -p ~/.config/herdr-app/agent ~/.config/herdr-app/mods/chat'
-rsync -ab agent/ YOUR_HOST:.config/herdr-app/agent/
-rsync -ab mods/chat/{session.mjs,codex-tap.mjs,event-hook.sh,ask-hook.sh,restart.sh} YOUR_HOST:.config/herdr-app/mods/chat/
+./install.sh --remote YOUR_HOST
 ```
 
-For agents to publish Herdr artifacts, also copy `mods/artifacts/{bin/herdr-artifact,ARTIFACTS.md,markup.js}` with their directory structure and link the CLI into the remote `~/.local/bin`. The desktop pulls and checks remote artifacts before opening them.
+It copies `agent/`, the chat's remote scripts and the `herdr-artifact` CLI, and adds the chat's hooks to that machine's `~/.claude/settings.json` (the previous one kept as `settings.json~`). Restart the remote agents afterwards; start them from Herdr's + menu, so they get Herdr's instructions too.
 
 Codex plugins have their own requirements. The Pets plugin's bundled scripts need Python 3.10 or newer and Pillow; Amazon Linux's default Python 3.9 is insufficient. Install `python3.11 python3.11-pip`, create a user virtual environment and install Pillow there; run those scripts with that environment's Python. Sites uses Node and the project's package manager. Pages, plugin management, templates and the OGP gateway have no additional local runtime dependency in their installed manifests; connected services still need account authorization.
 
@@ -332,7 +330,7 @@ Remote worktrees support creation from the latest fetched default branch, openin
 
 Worktree setup, teardown, the setup editor and container controls also run on the selected machine. Keep `agent/worktree` installed there; it needs Bash, Git, jq and `/usr/bin/ruby` with YAML and JSON. Each machine keeps its own `~/.config/herdr-app/worktrees/<repo>.yaml`, initially imported from `.termic.yaml` and `.worktreeinclude`. The desktop closes remote spaces after their teardown succeeds; a failed hook leaves the space and checkout available for retry. Collection rules also match a worktree's main checkout, even without a space open there.
 
-Some mods still read only this computer: saved-session browsing, usage/Insights and the chat status-bar branch fallback. Remote image previews also have local file-path assumptions. Installing more VPS packages does not add remote support to those paths. The shared browser and seatbelt sandbox scripts are macOS-specific.
+Some mods still read only this computer: saved-session browsing, usage/Insights and the chat status-bar branch fallback. Installing more VPS packages does not add remote support to those paths. The shared browser and seatbelt sandbox scripts are macOS-specific.
 
 ## Updating
 

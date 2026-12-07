@@ -82,17 +82,36 @@ for p in "$@"; do
   printf '%s\\t%s\\t%s\\t%s\\n' "$p" "$n" "$s" "$v"
 done
 true`;
-export async function viewable(list) {
+// On another machine (an agent's there), each file is first copied here (FETCH), and keyed
+// by its path there.
+export async function viewable(list, machine = null) {
   const dir = `${appHome()}/data/chat-attach/view`;
-  const r = await exec("sh", ["-c", VIEW, "view", `${appHome()}/mods/chat-image/video.jxa`, dir, ...list]).catch(() => null);
+  const here = new Map(list.map((p) => [p, p]));
+  if (machine && list.length) {
+    here.clear();
+    const r = await exec("sh", ["-c", FETCH, "fetch", machine, `${appHome()}/data/chat-attach/remote`, ...list]).catch(() => null);
+    for (const line of (r?.stdout ?? "").split("\n")) { const [p, local] = line.split("\t"); if (p && local) here.set(local, p); }
+  }
+  if (!here.size) return {};
+  const r = await exec("sh", ["-c", VIEW, "view", `${appHome()}/mods/chat-image/video.jxa`, dir, ...here.keys()]).catch(() => null);
   const out = {};
   for (const line of (r?.stdout ?? "").split("\n")) {
     const [p, n, size, v] = line.split("\t");
     const [w, h] = (size ?? "").split(" ").map(Number);
-    if (p && n && w && h) out[p] = { rel: `data/chat-attach/view/${n}`, w, h, video: Boolean(v), dur: Number(String(v ?? "").slice(2)) || null };
+    if (here.has(p) && n && w && h) out[here.get(p)] = { rel: `data/chat-attach/view/${n}`, w, h, video: Boolean(v), dur: Number(String(v ?? "").slice(2)) || null };
   }
   return out;
 }
+
+// Copies files from a machine into a folder here, through herdr-core (byte for byte), and
+// prints "<path there>\t<copy here>" for each one it got (named for the machine and path).
+const FETCH = `
+m="$1"; d="$2"; shift 2; mkdir -p "$d"
+for p in "$@"; do
+  l="$d/$(printf '%s:%s' "$m" "$p" | cksum | cut -d' ' -f1)-$(printf '%s' "\${p##*/}" | tr -c 'A-Za-z0-9._-' '_')"
+  hc exec --on "$m" cat -- "$p" > "$l.part" 2>/dev/null && [ -s "$l.part" ] && mv -f "$l.part" "$l" && printf '%s\\t%s\\n' "$p" "$l" || rm -f "$l.part"
+done
+true`;
 
 // A w×h image covering a size×size square: its drawn size and offset (the middle shows).
 export function cover(w, h, size) {

@@ -3389,7 +3389,7 @@ export default class Chat extends View {
     for (const p of want) this.viewAsked.add(p);
     // Asked from render: start it right after.
     cx.timer.after(0, (cx) => cx.spawn(async (cx) => {
-      Object.assign(this.views, await attach.viewable(want));
+      Object.assign(this.views, await attach.viewable(want, this.machine));
       cx.notify();
     }));
   }

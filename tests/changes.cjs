@@ -8,10 +8,11 @@ const vm = require('node:vm');
 const { spawnSync, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
-const gitSource = fs.readFileSync(path.join(__dirname, '../mods/changes-sandbox/git.js'), 'utf8').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+const strip = file => fs.readFileSync(path.join(__dirname, '../mods/changes-sandbox', file), 'utf8').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+const gitSource = strip('git.js') + '\n' + strip('syntax.js');
 const source = gitSource + '\n' + fs.readFileSync(path.join(__dirname, '../mods/changes-sandbox/main.js'), 'utf8')
   .replace(/^import .*;$/gm, '').replace('export default class ', 'class ');
-function load(globals) { return vm.runInNewContext(`${source}\n;({Changes, diffRows, WORKTREE_DIFF, readCounts})`, { View: class {}, inRender: (fn) => fn(), ...globals }); }
+function load(globals) { return vm.runInNewContext(`${source}\n;({Changes, diffRows, WORKTREE_DIFF, readCounts, tokens, commentOf})`, { View: class {}, inRender: (fn) => fn(), ...globals }); }
 function repo(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'herdr changes ')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -107,4 +108,14 @@ test('Open in actions preserve path arguments and never start a review daemon', 
   elements.get('changes-open-code').events.click({}, cx); await pending;
   elements.get('changes-open-finder').events.click({}, cx); await pending;
   assert.deepEqual(calls, [['open', ['-b', 'com.microsoft.VSCode', target.path]], ['open', ['-R', target.path]]]);
+});
+
+test('diff lines get syntax colors by kind, with each language\'s comment marker', () => {
+  const { tokens, commentOf } = load({});
+  const kinds = (line, comment) => [...tokens(line, comment)].filter(([, k]) => k).map(([text, k]) => `${k}:${text}`);
+  assert.deepEqual(kinds('  const MAX = parse("a\\"b", 12); // note'),
+    ['keyword:const', 'constant:MAX', 'function:parse', 'string:"a\\"b"', 'number:12', 'comment:// note']);
+  assert.deepEqual(kinds('if x is None:  # skip', '#'), ['keyword:if', 'keyword:is', 'constant:None', 'comment:# skip']);
+  assert.equal(tokens('  return new View(a, b);').map(([t]) => t).join(''), '  return new View(a, b);');
+  assert.deepEqual([commentOf('a/b.py'), commentOf('Makefile'), commentOf('q.sql'), commentOf('x.ts')], ['#', '#', '--', '//']);
 });

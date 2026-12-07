@@ -4,6 +4,7 @@ import { EMPTY_TREE, WORKTREE_DIFF } from "./git.js";
 // herdr's exec takes an argv list and never goes through a shell.
 import { focused, exec as execFile, readTextFile, watchFolder, theme, settings, props, openOverlay, closeOverlay } from "herdr";
 import { spaces, panes, terminals, agents, inRender } from "./live.js";
+import { tokens, commentOf } from "./syntax.js";
 
 function location() {
   const space = spaces().find((s) => s.active), f = focused();
@@ -282,11 +283,19 @@ export default class Changes extends View {
     cx.notify();
   }
 
-  diffRow({ kind, number, text }, t) {
+  diffRow(row, t) {
+    const { kind, number, text } = row;
     if (kind === "@") return div().w_full().px(12).py(3).min_h(ROW).flex_none().whitespace_normal().bg(t.raised).text_color(t.dim).child(text);
     return h_flex().w_full().min_h(ROW).py(3).flex_none().gap(10).items_start().when(kind === "+" || kind === "-", (e) => e.bg(DIFF[settings().dark === false ? "light" : "dark"][kind]))
       .child(div().w(30).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
-      .child(div().flex_1().min_w(0).whitespace_normal().child(text));
+      .child(kind ? this.code(row, t) : div().flex_1().min_w(0).whitespace_normal().child(text));
+  }
+
+  // A code line in syntax colors, tokenized once. It wraps between tokens.
+  code(row, t) {
+    const color = { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 };
+    row.tokens ??= tokens(row.text, commentOf(this.open));
+    return h_flex().flex_1().min_w(0).flex_wrap().children(row.tokens.map(([text, kind]) => kind ? div().text_color(color[kind]).child(text) : div().child(text)));
   }
 
   openInMenu(file, cx) {

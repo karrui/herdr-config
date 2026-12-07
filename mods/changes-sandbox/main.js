@@ -291,11 +291,12 @@ export default class Changes extends View {
       .child(kind ? this.code(row, t) : div().flex_1().min_w(0).whitespace_normal().child(text));
   }
 
-  // A code line in syntax colors, tokenized once. It wraps between tokens.
+  // A code line in syntax colors, tokenized once. Each word keeps its trailing spaces as
+  // its own piece, so a long line wraps between words, as plain text does.
   code(row, t) {
     const color = { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 };
-    row.tokens ??= tokens(row.text, commentOf(this.open));
-    return h_flex().flex_1().min_w(0).flex_wrap().children(row.tokens.map(([text, kind]) => kind ? div().text_color(color[kind]).child(text) : div().child(text)));
+    row.pieces ??= tokens(row.text, commentOf(this.open)).flatMap(([text, kind]) => text.split(/(?<= )(?=\S)/).map((part) => [part, kind]));
+    return h_flex().flex_1().min_w(0).flex_wrap().children(row.pieces.map(([text, kind]) => kind ? div().text_color(color[kind]).child(text) : div().child(text)));
   }
 
   openInMenu(file, cx) {

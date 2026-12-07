@@ -3,9 +3,12 @@
 # "off" ($2), resuming the same conversation and keeping its other flags.
 set -euo pipefail
 term="$1"; mode="$2"
-dir="$(cd "$(dirname "$0")" && pwd)"
+# Run on the agent's machine (menu-hooks sends this script there with bash -c, so it names its
+# folder in HERDR_RESTART_DIR). Pids and sessions are that machine's.
+dir="${HERDR_RESTART_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 usage="$(dirname "$dir")/usage"
 fail() { echo "$1" >&2; exit 1; }
+case "$term" in */*) fail "Restart $term on its own machine." ;; esac
 [ "$mode" != on ] || [ "$(uname -s)" = Darwin ] || fail "Herdr's filesystem sandbox is only available on macOS."
 
 info=$(hc get "$term" --json)
@@ -68,6 +71,8 @@ done
 
 if [ "$program" = claude ]; then
   session=$(jq -r '.session // empty' "$usage/claude/$term.json" 2>/dev/null || true)
+  # No status line feed (another machine): the session its chat shows.
+  session=${session:-${HERDR_RESTART_SESSION:-}}
   cmd=(claude "${flags[@]+"${flags[@]}"}")
   # The status line names a session before its first message; only a saved one resumes.
   if [ -n "$session" ] && compgen -G "$HOME/.claude/projects/*/$session.jsonl" >/dev/null; then cmd+=(--resume "$session"); fi
@@ -76,7 +81,8 @@ elif [ "$program" = agy ]; then
   cmd=(agy "${flags[@]+"${flags[@]}"}")
   if [ -n "$session" ] && [ -e "$HOME/.gemini/antigravity-cli/conversations/$session.db" ]; then cmd+=(--conversation "$session"); fi
 else
-  session=$("$usage/codex-usage" "$shell_pid" | jq -r '.session // empty')
+  session=$("$usage/codex-usage" "$shell_pid" 2>/dev/null | jq -r '.session // empty' || true)
+  session=${session:-${HERDR_RESTART_SESSION:-}}
   # Codex's own sandbox can't start inside ours; ours stands in for it.
   [ "$mode" = on ] && flags+=(--sandbox danger-full-access)
   if [ -n "$session" ]; then cmd=(codex resume "${flags[@]+"${flags[@]}"}" "$session"); else cmd=(codex "${flags[@]+"${flags[@]}"}"); fi

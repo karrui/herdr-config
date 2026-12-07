@@ -6,9 +6,22 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 // herdr's exec takes an argv list and never goes through a shell.
-import { run, props, closeOverlay, openOverlay, theme, keys, exec as execFile, appHome, notify, home, setShared } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, exec as execFile, appHome, notify, home, setShared, shared, readTextFile } from "herdr";
 import { terminals, spaces, panes, agents, inRender } from "./live.js";
 import { chatAgents } from "./parked.js";
+
+// Restarts an agent (sandbox/agent-restart) on its own machine: another machine's gets the
+// script sent with bash -c, as the chat sends restart.sh, and the session its chat shows, since
+// only this computer has the status line feed that names it.
+async function restartAgent(address, mode) {
+  const at = address.indexOf("/");
+  if (at < 0) return execFile(`${appHome()}/sandbox/agent-restart`, [address, mode]);
+  const script = await readTextFile(`${appHome()}/sandbox/agent-restart`);
+  if (!script) throw new Error("The restart script is missing.");
+  const session = shared("chat.subagents")?.[address]?.session ?? "";
+  return execFile("bash", ["-c", `export HERDR_RESTART_DIR="\${HERDR_APP_HOME:-$HOME/.config/herdr-app}/sandbox" HERDR_RESTART_SESSION="$1"; shift\n${script}`,
+    "agent-restart", session, address.slice(at + 1), mode], { on: address.slice(0, at) });
+}
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -163,7 +176,7 @@ export default class Menu extends View {
     // Its chat, if it shows one, says it's restarting until the new agent is up (mods/chat).
     if (it[1] === "restart") setShared("chat.restarting", { terminal: it[2].address, at: Date.now() });
     if (it[1] === "restart")
-      execFile(`${appHome()}/sandbox/agent-restart`, [it[2].address, it[2].mode])
+      restartAgent(it[2].address, it[2].mode)
         .catch((e) => ({ code: 1, stderr: String(e) }))
         .then((r) => r.code === 0 || notify({ title: "Couldn't restart the agent", body: r.stderr.trim(), level: "error" }));
     // Killed and removed in one process: it outlives this menu, which closes now.

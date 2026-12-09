@@ -56,6 +56,8 @@ if [ "${1:-}" = remote ]; then
   remote finish "$dir" "$action" "$force" "$branch"
   exit $?
 fi
+/usr/bin/ruby -ryaml -rjson -e '' 2>/dev/null || {
+  echo "Worktree hooks need /usr/bin/ruby with YAML and JSON on $(hostname) (Amazon Linux: sudo dnf install -y ruby)" >&2; exit 1; }
 cmd="$1"; dir="${2/#\~/$HOME}"; shift 2
 case "$cmd" in remove|closed) log_to "${1:-closed-$(basename "$dir")}" ;; esac
 configs="$(dirname "$here")/worktrees"

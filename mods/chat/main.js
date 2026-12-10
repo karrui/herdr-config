@@ -242,6 +242,8 @@ export default class Chat extends View {
     // 110% each row's room is a tenth taller than its words and the bands sit off the column.
     this.unit = 1;
     this.heights = new Map();
+    // Rows measured shorter than their height, waiting to see it hold (measurer()).
+    this.shrinking = new Map();
     // When each row's height was first measured: kept measuring a few seconds after (measurer).
     this.measuredAt = new Map();
     this.heightsFor = 0;
@@ -407,7 +409,7 @@ export default class Chat extends View {
     cx.timer.every(1500, (cx) => {
       if (!this.blank) return;
       this.blank = false;
-      this.heights.clear(); this.measuredAt.clear(); this.shapes.clear(); this.liveH.clear(); this.measureGen++;
+      this.heights.clear(); this.shrinking.clear(); this.measuredAt.clear(); this.shapes.clear(); this.liveH.clear(); this.measureGen++;
       this.anchor = null; this.pinned = true; this.stick = true;
       cx.notify();
     });
@@ -2086,7 +2088,10 @@ export default class Chat extends View {
         const from = out.length;
         if (x.replyTo) out.push({ kind: "replyref", id: `rr:${x.id}`, to: x.replyTo, of: x.id, side: "user" });
         // Rewind goes to a prompt; a /command isn't one.
-        out.push(x);
+        // A long message (a pasted log, say) folds as a long reply does, inside its bubble.
+        const fold = x.text ? this.foldOf(x, [{ type: "md", text: x.text }], this.bubbleW() - 28) : null;
+        out.push(fold && !fold.open ? { ...x, clip: fold.clips.get(0) } : x);
+        if (fold) out.push({ kind: "fold", id: `fold:${x.id}`, of: x.id, open: fold.open, side: "user" });
         if (x.paths?.length) out.push({ kind: "imgs", id: `i:${x.id}`, paths: x.paths });
         // Its actions in a band row under it (the row above draws them too: band()).
         if (x.text) {
@@ -2184,10 +2189,9 @@ export default class Chat extends View {
   // How a long reply folds, or null when it's short (or holds what Find looks for): { open,
   // clips: part → px its words show, last: the last part shown }. Its parts' heights are
   // estimated from their words; one drawn (natural) shorter than that isn't folded after all.
-  foldOf(x, ps) {
+  foldOf(x, ps, w = Math.max(240, Math.min(this.width - 36, COLUMN))) {
     const q = this.findQuery().toLowerCase();
     if (q && String(x.text).toLowerCase().includes(q)) return null;
-    const w = Math.max(240, Math.min(this.width - 36, COLUMN));
     const est = ps.map((p) => (p.type === "md" ? wrapLines(p.text, w) * LINE_H : 34 + 16 + p.code.split("\n").length * 19));
     const drawn = ps.length === 1 ? this.natural.get(x.id) : null;
     if ((drawn ?? est.reduce((a, b) => a + b, 0)) <= FOLD_TALL * LINE_H) return null;
@@ -2324,7 +2328,7 @@ export default class Chat extends View {
       case "code": return 16 + (x.clip ?? String(x.code).split("\n").length * 19);
       case "fold": return 26;
       case "day": return 18;
-      case "user": case "pending": return 30 + lines(x.text, w * 0.8 - 24) * 20 + (x.from ? 17 : 0) + (x.steer ? 17 : 0) + ((x.images || x.files?.length) ? 20 : 0) + (x.notes ? 20 : 0)
+      case "user": case "pending": return 30 + (x.clip ?? lines(x.text, w * 0.8 - 24) * 20) + (x.from ? 17 : 0) + (x.steer ? 17 : 0) + ((x.images || x.files?.length) ? 20 : 0) + (x.notes ? 20 : 0)
         + (this.opened.has(`n:${x.id}`) ? (x.noteItems ?? []).reduce((h, n) => h + 10 + lines(n.quote, w * 0.8) * 17 + (n.comment ? 20 : 0), 0) : 0);
       case "agent": return 14 + (x.clip ?? lines(x.text, w) * 21);
       case "thought": return 14 + lines(x.text, w) * 21;
@@ -2415,18 +2419,17 @@ export default class Chat extends View {
     const pad = (el) => col(el, 18, 7);
     // As Codex shows them: the person's words in a quiet bubble on the right; the agent's as
     // plain text across the column, no bubble.
-    const most = Math.max(240, Math.floor(Math.min(this.width, COLUMN) * 0.8));
-    const bubble = (text, faded) => h_flex().w_full().justify_end().child(
-      div().max_w(most).px(14).py(9).rounded(16).bg(t.raised)
-        .text_color(t.foreground).when(faded, (el) => el.opacity(0.55))
-        .child(TextView.markdown(`${pre}chat-md-${x.id}`, this.findMark(this.skillMark(typed(text))) || " ").selectable(true)));
+    const most = this.bubbleW();
+    const bubble = (text, faded) => {
+      const words = TextView.markdown(`${pre}chat-md-${x.id}`, this.findMark(this.skillMark(typed(text))) || " ").selectable(true);
+      return h_flex().w_full().justify_end().child(
+        div().max_w(most).px(14).py(9).rounded(16).bg(t.raised)
+          .text_color(t.foreground).when(faded, (el) => el.opacity(0.55))
+          .child(x.clip ? this.clipped(t.raised, x.clip, this.natural_in(x, pre, words)) : words));
+    };
     const theirs = (text) => h_flex().w_full().justify_start().child(
       div().w_full().text_color(t.foreground)
-        .child(x.clip ? this.clipped(t.background, x.clip, div().id(`${pre}fold-in-${x.id}`).flex_none()
-          // Its words' drawn height: a reply shorter than it looked isn't folded (foldOf()). Taken
-          // in the measurer only: a handler on a row the list draws throws, and the list goes blank.
-          .when(pre === "m-", (el) => el.on_size_change((size, cx) => { const h = size.height / this.unit; const was = this.natural.get(x.id); if (!was || Math.abs(was - h) > 1) { this.natural.set(x.id, h); cx.notify(); } }))
-          .child(TextView.markdown(`${pre}chat-md-${x.id}`, this.findMark(text) || " ").selectable(true)))
+        .child(x.clip ? this.clipped(t.background, x.clip, this.natural_in(x, pre, TextView.markdown(`${pre}chat-md-${x.id}`, this.findMark(text) || " ").selectable(true)))
           : TextView.markdown(`${pre}chat-md-${x.id}`, this.findMark(text) || " ").selectable(true)));
     const fileLine = (label, icon = "paperclip") => h_flex().gap(5).items_center().text_size(12).text_color(t.dim)
       .child(svg(`mods/chat/${icon}.svg`).size(12).flex_none()).child(div().truncate().child(label));
@@ -2656,8 +2659,9 @@ export default class Chat extends View {
           .child(x.clip ? this.clipped(t.surface, x.clip, lines) : lines), 18, 0).pb(x.bot0 ? 0 : 6);
       }
       case "fold":
-        // Show more / Show less, under the reply, in line with its words (clickRow()).
-        return col(h_flex().w_full().h(22).child(h_flex().h(22).gap(4).items_center().cursor_pointer()
+        // Show more / Show less, under the reply, in line with its words; under your message, at
+        // its bubble's right edge (clickRow()).
+        return col(h_flex().w_full().h(22).when(x.side === "user", (el) => el.justify_end().pr(4)).child(h_flex().h(22).gap(4).items_center().cursor_pointer()
           .text_size(12.5).font_medium().text_color(t.muted).hover((s) => s.text_color(t.foreground))
           .child(x.open ? "Show less" : "Show more")
           .child(svg(`mods/chat/chevron-${x.open ? "up" : "down"}.svg`).size(14).flex_none())), 18, 2);
@@ -2730,6 +2734,24 @@ export default class Chat extends View {
   }
 
   // A folded reply's first `h` px of `el`, fading out into `bg` (its bubble's color).
+  // Your messages' bubbles at most this wide.
+  bubbleW() {
+    return Math.max(240, Math.floor(Math.min(this.width, COLUMN) * 0.8));
+  }
+
+  // A folded message's words, their drawn height taken: one shorter than it looked isn't folded
+  // (foldOf()). Taken in the measurer only: a handler on a row the list draws throws, and the
+  // list goes blank. A line or less is their first frame (words lay out a frame late), not their
+  // height: taken, it unfolds them, and unfolded they're never measured again.
+  natural_in(x, pre, words) {
+    return div().id(`${pre}fold-in-${x.id}`).flex_none()
+      .when(pre === "m-", (el) => el.on_size_change((size, cx) => {
+        const h = size.height / this.unit, was = this.natural.get(x.id);
+        if (h > 2 * LINE_H && (!was || Math.abs(was - h) > 1)) { this.natural.set(x.id, h); cx.notify(); }
+      }))
+      .child(words);
+  }
+
   clipped(bg, h, el) {
     const fade = [0.3, 0.55, 0.8, 0.95];
     return div().relative().w_full().max_h(h).overflow_hidden().child(el)
@@ -2772,7 +2794,8 @@ export default class Chat extends View {
     else if (row.kind === "brief" || (row.kind === "worked" && !row.stopped) || row.kind === "diff") { if (this.opened.has(key)) this.opened.delete(key); else this.opened.add(key); }
     else if (row.kind === "fold") {
       // Only on its words (as rowBare() draws them: the column's edge, the bubble's padding in).
-      const off = (this.press?.x ?? -1) - this.edges().left;
+      const { left, right } = this.edges(), x = this.press?.x ?? -1;
+      const off = row.side === "user" ? right - x : x - left;
       if (off >= -4 && off <= 100) this.toggleFold(row, rows);
     }
     else if (row.kind === "replyref") {
@@ -3768,7 +3791,7 @@ export default class Chat extends View {
     // What sits under the list (an ask card, the working line) changes its height: stay on the newest.
     const below = `${this.asks.length}|${(this.addr && openCard(this.addr)?.id) ?? ""}|${st}|${this.focused}|${this.queue.length}|${this.files.length}|${Boolean(this.quote)}|${this.notes.length}`;
     if (below !== this.below) { this.below = below; if (this.pinned) this.stick = true; }
-    if (Math.abs(this.heightsFor - this.width) > 1) { this.heights.clear(); this.measuredAt.clear(); this.shapes.clear(); this.liveH.clear(); this.heightsFor = this.width; this.measureGen++; }
+    if (Math.abs(this.heightsFor - this.width) > 1) { this.heights.clear(); this.shrinking.clear(); this.measuredAt.clear(); this.shapes.clear(); this.liveH.clear(); this.heightsFor = this.width; this.measureGen++; }
     const keys = rows.map((x) => this.key(x));
     // Every size a real number of pixels: one NaN, zero or runaway height leaves the list blank.
     const sizes = rows.map((x, i) => {
@@ -3930,12 +3953,30 @@ export default class Chat extends View {
           const h = size.height / this.unit;
           if (!this.measuredAt.has(keys[i])) this.measuredAt.set(keys[i], Date.now());
           if (rows[i].live) this.liveMeasured(rows[i], keys[i], h);
-          if (this.heights.get(keys[i]) === h) return;
-          this.heights.set(keys[i], h);
-          if (this.pinned) this.stick = true;
-          if (this.anchor && Date.now() < this.anchor.until) this.reanchor = true;
-          cx.notify();
+          this.measured(keys[i], h, cx);
         })
         .child(this.row(rows[i], t, "m-")))));
+  }
+
+  // A row's measured height, for the list. Shorter than it was measured: only once it holds.
+  // Words drawn in the measurer afresh lay out as one line for a frame (a long pasted message
+  // measures 18 px, then 3905): taken at once, that frame collapses the row, the list jumps
+  // under the reader, the row's words (now off screen) are drawn afresh again, and it flips
+  // back and forth.
+  measured(key, h, cx) {
+    const was = this.heights.get(key);
+    const take = (cx) => {
+      this.heights.set(key, h);
+      if (this.pinned) this.stick = true;
+      if (this.anchor && Date.now() < this.anchor.until) this.reanchor = true;
+      cx.notify();
+    };
+    if (was === h || was === undefined || h > was) {
+      this.shrinking.delete(key);
+      if (was !== h) take(cx);
+      return;
+    }
+    this.shrinking.set(key, h);
+    cx.timer.after(150, (cx) => { if (this.shrinking.get(key) === h) { this.shrinking.delete(key); take(cx); } });
   }
 }

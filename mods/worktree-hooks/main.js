@@ -229,7 +229,7 @@ export default class Worktree extends View {
     const argv = worktreeArgv("start", path, p.argv ? ["--", ...p.argv] : [], this.on);
     // Leave spaces unnamed so they follow the checkout folder and nest under the repo.
     const name = this.title.value().trim();
-    run("space.new", { folder: path, machine: this.on, tab: p.tab, argv, ...(name ? { name } : {}) });
+    run("space.new", { folder: path, machine: this.on ?? "", tab: p.tab, argv, ...(name ? { name } : {}) });
     return "";
   }
 
@@ -243,7 +243,7 @@ export default class Worktree extends View {
     this.close();
     const s = spaceOf(c.path, this.list, this.on);
     if (s) run("space.select", { id: s.id });
-    else run("space.new", { folder: c.path, machine: this.on });
+    else run("space.new", { folder: c.path, machine: this.on ?? "" });
   }
 
   async remove() {

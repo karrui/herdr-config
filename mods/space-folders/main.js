@@ -815,7 +815,8 @@ export default class Spaces extends View {
       expectSpace(machine, id, 60000);
       closeOverlay(overlay);
       const title = this.title.value().trim();
-      run("space.new", { ...(machine ? { machine } : {}), ...(folder ? { folder } : {}), ...(title ? { name: title } : {}), ...(cmd ? { argv: cmd } : {}), ...(name ? { tab: name } : {}) });
+      // machine "" is this computer: left out, Herdr would use the focused space's machine.
+      run("space.new", { machine: machine ?? "", ...(folder ? { folder } : {}), ...(title ? { name: title } : {}), ...(cmd ? { argv: cmd } : {}), ...(name ? { tab: name } : {}) });
     };
     if (!(repo && this.mode === "worktree")) return open(path);
     const branch = this.branch.value().trim();
@@ -955,12 +956,12 @@ export default class Spaces extends View {
         .when(connected, el => el.child(div().id(`machine-folder-${m ?? "local"}`).flex_none().px(3).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { cx.stop_propagation(); this.newFolder(m); }).child(svg("mods/workspace-chrome/folder-plus.svg").size(12))))
         .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", m ? { machine: m } : {}); }).child("+")))
+          .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
         .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
     const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().pl(nested ? 26 : 8).pr(8).gap(7).items_center().rounded(7)
       .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .on_click(() => run("space.new", m ? { machine: m } : {}))
+      .on_click(() => run("space.new", { machine: m ?? "" }))
       .child(svg("mods/workspace-chrome/plus.svg").size(12)).when(!collapsed, el => el.child("New space there"));
     const body = mine.length || guests.length ? this.foldered(mine, m, t, collapsed, { guests, nested, hidden: hidden || folded, seen })
       : [this.machineLoading(m) ? this.loadingRow(m, t, collapsed) : empty];
@@ -1234,11 +1235,11 @@ export default class Spaces extends View {
       .child(div().text_color(tone(t, w.status)).child(glyph(w.status)));
   }
 
-  // One copy of Herdr's lists for the whole draw (live.js).
   close() {
     this.scroll?.release();
   }
 
+  // One copy of Herdr's lists for the whole draw (live.js).
   render() {
     return inRender(() => this.draw());
   }

@@ -12,7 +12,7 @@
 // machine's name or the folder one of its spaces works in.
 
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, HoverCard } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, HoverCard, ScrollHandle } from "gpui-base";
 import { machines, run, openOverlay, closeOverlay, props, exec, hc, theme, shared, setShared, watchFolder, window, layout, pickFolder, home, nextCommand, appHome, readTextFile, notify } from "herdr";
 import { spaces, panes, agents, terminals, inRender } from "./live.js";
 import { chatAgents } from "./parked.js";
@@ -220,6 +220,9 @@ export default class Spaces extends View {
       return;
     }
     this.overFolder = null;
+    // The list's scroll position, held here: an area without a name or a handle keeps none
+    // across redraws, so every refresh sent it back to the top.
+    this.scroll = ScrollHandle.new();
     this.moving = null; // a folder being dragged: { machine, id, index }
     this.overMove = null;
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
@@ -1232,6 +1235,10 @@ export default class Spaces extends View {
   }
 
   // One copy of Herdr's lists for the whole draw (live.js).
+  close() {
+    this.scroll?.release();
+  }
+
   render() {
     return inRender(() => this.draw());
   }
@@ -1268,7 +1275,7 @@ export default class Spaces extends View {
         .child(h_flex().gap(2)
           .when(!collapsed, el => el.child(button("folder-new", "folder-plus", () => this.newFolder(null))))
           .child(button("space-new", "plus", () => run("space.new")))))
-      .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always")
+      .child(v_flex().id("spaces-list").flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         // Released anywhere but on a space or a folder: out of its folder.
         .on_mouse_up("left", (_e, cx) => {
           if (this.pressed !== null) this.drop(this.pressed, null);

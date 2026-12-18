@@ -5,7 +5,7 @@ const vm = require('node:vm');
 
 function load(file, names, globals = {}) {
   const source = fs.readFileSync(`${__dirname}/../${file}`, 'utf8').replace(/^import .*;$/gm, '').replace(/^export /gm, '').replace('default class ', 'class ');
-  return vm.runInNewContext(`${source}\n;({${names.join(',')}})`, { View: class {}, panes: () => [], spaces: () => [], ...globals });
+  return vm.runInNewContext(`${source}\n;({${names.join(',')}})`, { View: class {}, panes: () => [], spaces: () => [], machines: () => [{ name: null, layout: 'ready' }], ...globals });
 }
 const adapters = load('mods/chat/adapters.js', ['providerEvents']);
 const state = load('mods/chat/state.js', ['applyEvent', 'childrenOf', 'active', 'settled', 'handoffText', 'projectChildren'], adapters);
@@ -587,6 +587,19 @@ test('refresh preserves two terminal generations and their native descendants af
   core = []; view.childrenAt = 0; await view.refreshChildren(); verify(view);
   view = create(); await view.refreshChildren(); verify(view);
   assert.ok([...saved.values()].every(value => !value.includes('unrelated')));
+});
+
+test('a helper terminal gone from a connected machine stops; one on an offline machine keeps its state', async () => {
+  let ready = ['vps'];
+  const { Chat } = load('mods/chat/main.js', ['Chat'], { ...state, terminals: () => [], sessionIO: async () => [],
+    machines: () => ready.map(name => ({ name, layout: 'ready' })),
+    localStorage: { getItem: () => JSON.stringify([{ id: 'vps/t8f', terminal: 'vps/t8f', provider: 'claude', status: 'waiting' }]), setItem() {} },
+  });
+  const create = () => Object.assign(Object.create(Chat.prototype), { addr: 'vps/t64', machine: 'vps', path: '/remote/claude.jsonl', kind: 'claude', own: () => 'parent', live: new Live('parent'), conv: { helpers: new Map() } });
+  ready = []; let view = create(); await view.refreshChildren();
+  assert.equal(view.helpers()[0].status, 'waiting');
+  ready = ['vps']; view = create(); await view.refreshChildren();
+  assert.equal(view.helpers()[0].status, 'stopped');
 });
 
 test('read-only native transcripts discard old unrelated terminal children', async () => {

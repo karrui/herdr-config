@@ -18,7 +18,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, VirtualListScrollHandle, TextView, v_virtual_list, InputState, Input } from "gpui-base";
-import { focused, props, run, theme, hc, exec, shared, setShared, watchFolder, window, settings, playSound, appHome, home, readTextFile, writeTextFile, nextCommand, openOverlay, closeOverlay } from "herdr";
+import { focused, props, run, theme, hc, exec, shared, setShared, watchFolder, window, settings, playSound, appHome, home, readTextFile, writeTextFile, nextCommand, openOverlay, closeOverlay, machines } from "herdr";
 import { agents, panes, terminals, spaces, inRender } from "./live.js";
 import { subagentContext, subagentPanel } from "./subagents.js";
 import { storedTerminals, descendantTerminals, withLineage, conversationTitle } from "./lineage.js";
@@ -2966,8 +2966,13 @@ export default class Chat extends View {
     }
     if (key !== `lineage:${this.machine ?? "local"}:${this.kind}:${this.own()}`) return;
     // As the Agents sidebar counts them: a helper terminal is at work only while it is live. One
-    // this computer no longer has was killed or removed mid-turn, and its log never says it ended.
-    for (const h of terminalNodes.values()) if (!h.terminal.includes("/") && !core.some(k => k.address === h.terminal) && active(h.status)) h.status = "stopped";
+    // its machine no longer has, while that machine answers, was killed or removed mid-turn, and
+    // its log never says it ended.
+    const ready = new Set(machines().filter(m => m.layout === "ready").map(m => m.name ?? null));
+    for (const h of terminalNodes.values()) {
+      const machine = h.terminal.includes("/") ? h.terminal.split("/")[0] : null;
+      if (ready.has(machine) && !core.some(k => k.address === h.terminal) && active(h.status)) h.status = "stopped";
+    }
     for (const [id, h] of all) if (h.terminal) all.delete(id);
     for (const h of terminalNodes.values()) {
       const parent = terminalNodes.get(h.parentTerminal);

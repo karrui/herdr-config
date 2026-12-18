@@ -986,6 +986,9 @@ export class Conversation {
   queueOp(l, off) {
     const raw = typeof l.content === "string" ? l.content : null;
     // Pictures in it are "[Image #1]" markers here, gone from the message the log takes in.
+    // A job's or helper's last notice can wait in the queue for the next turn, and never be taken
+    // when there is none (a job stopped as the session went idle): it is done all the same.
+    if (l.operation === "enqueue" && raw?.trimStart().startsWith("<task-notification>")) { this.finished(raw); return; }
     const text = raw === null ? "" : claudeUser(raw.replace(/\[Image #\d+\]\s*/g, ""))?.text ?? "";
     if (l.operation === "enqueue" && text) this.queued.push({ id: `qd${off}`, raw, text, at: time(l.timestamp) });
     else if (l.operation === "remove") this.queued = this.queued.filter((q) => q.raw !== raw);

@@ -709,7 +709,7 @@ test('semantic async question items recover on reload and keep separate card ide
   view.transcript = {}; assert.equal(view.asyncAsks().length, 0, 'a native child transcript cannot send an answer into its parent thread');
 });
 
-test('a monitor leaves the panel when it expires or is stopped, though both name only its task id', t => {
+test('a monitor or job leaves the panel when it expires, is stopped, or its last notice is only queued', t => {
   const { spawnSync } = require('node:child_process');
   const folder = fs.mkdtempSync('/tmp/herdr-monitor-log-'); t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
   const file = `${folder}/session.jsonl`;
@@ -722,13 +722,19 @@ test('a monitor leaves the panel when it expires or is stopped, though both name
     result(id, `Monitor started (task ${task}, expires in 30m unless the source ends first)`)];
   const rows = [...monitor('toolu_a', 'baaaaaaaa'), ...monitor('toolu_b', 'bbbbbbbbb'), ...monitor('toolu_c', 'bccccccccc'),
     notice('baaaaaaaa', 'checks finished'), notice('baaaaaaaa', '[Monitor expired after 30m with 6 events delivered. Re-arm it if you still need the watch.]'),
-    call('toolu_stop', 'TaskStop', { task_id: 'bbbbbbbbb' }), result('toolu_stop', 'Successfully stopped task: bbbbbbbbb')];
+    call('toolu_stop', 'TaskStop', { task_id: 'bbbbbbbbb' }), result('toolu_stop', 'Successfully stopped task: bbbbbbbbb'),
+    // A job stopped as the session went idle: its last notice waits in the queue, never taken.
+    call('toolu_d', 'Bash', { command: 'sleep 1800', description: 'Wait', run_in_background: true }),
+    result('toolu_d', 'Command running in background with ID: bdddddddd. Output is being written to: /tmp/x'),
+    { type: 'queue-operation', operation: 'enqueue', timestamp: '2026-11-23T06:00:00Z', sessionId: 's',
+      content: '<task-notification>\n<task-id>bdddddddd</task-id>\n<tool-use-id>toolu_d</tool-use-id>\n<status>killed</status>\n<summary>Background command "Wait" was stopped</summary>\n</task-notification>' }];
   fs.writeFileSync(file, rows.map(JSON.stringify).join('\n') + '\n');
   const { LOG, records } = load('mods/chat/log.js', ['LOG', 'records']);
   const out = spawnSync('sh', ['-c', LOG, 'log', 'page', file, '999999999999999', '200'], { encoding: 'utf8' });
   assert.equal(out.status, 0, out.stderr);
   const conv = new Conversation('claude'); conv.feed(records(out.stdout).records);
   assert.equal(conv.bg.map(j => j.id).join(), 'toolu_c');
+  assert.equal(conv.queued.length, 0, 'a queued notice is not a message you typed');
 });
 
 test('the host log reader retains async question metadata and its immediate tool result', t => {

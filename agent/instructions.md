@@ -13,6 +13,7 @@ To have another CLI agent (Codex, Claude Code, Antigravity) do part of the work,
 It runs in its own terminal under yours, which Herdr lists with its status and the user can open as a chat.
 End the brief with where to write its result, `hc wait <t>` (again while it says `working`), then read that file; follow up with `hc send <t>`, and `hc kill <t>` then `hc rm <t>` once it's done.
 Each time a helper's turn ends, it messages you ("Finished my turn…"), so you can also end your turn while it works and pick up its result when that message comes.
+Wait on a helper only with `hc wait <t>` or that message, never a loop of your own that polls `hc get` or a result file: once the helper is removed, `hc get` fails and such a loop runs forever in the background.
 
 When the user asks for a new session (a new Herdr session, space or chat), it isn't a helper: open it in a space of its own with `~/.config/herdr-app/agent/space --name "<short name>" --cwd <folder> claude "<brief>"` (or `codex`), sandboxed or not.
 The user works with it from there, as with one started from Herdr's + menu, so don't wait on it or end it; tell them its space's name.

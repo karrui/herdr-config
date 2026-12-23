@@ -3,8 +3,8 @@
 // terminal Cmd-clicks).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { props, shared, setShared, theme, settings, readTextFile, panes, run } from "herdr";
-import { openInViewer, openExternal } from "./open.js";
+import { props, shared, setShared, theme, settings, readTextFile, panes, run, exec, home, notify, window } from "herdr";
+import { openInViewer, openExternal, openRemote } from "./open.js";
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html", sh: "bash", zsh: "bash" };
 const MARKDOWN = /\.(md|markdown|mdx)$/i;
@@ -14,6 +14,15 @@ const base = (p) => p.split("/").pop();
 const same = (a, b) => a.path === b.path && (a.on ?? null) === (b.on ?? null);
 // Long lines wrap unless turned off; one choice for every viewer.
 const wrapping = () => shared("viewer.wrap") !== false;
+// Copies a file into a folder under a name not taken there ("a (1).md"): from machine $1 through
+// herdr-core, byte for byte, or from here. Prints where it went.
+const SAVE = `
+m="$1"; p="$2"; d="$3"; n="\${p##*/}"; b="\${n%.*}"; e="\${n#"$b"}"; t="$d/$n"; i=1
+while [ -e "$t" ]; do t="$d/$b ($i)$e"; i=$((i+1)); done
+mkdir -p "$d" || exit 1
+if [ -n "$m" ]; then hc exec --on "$m" cat -- "$p" > "$t.part" && mv -f "$t.part" "$t" || { rm -f "$t.part"; exit 1; }
+else cp -- "$p" "$t" || exit 1; fi
+printf %s "$t"`;
 
 export default class Viewer extends View {
   init(_props, cx) {
@@ -90,6 +99,17 @@ export default class Viewer extends View {
     cx.notify();
   }
 
+  // A copy of the file in Downloads, shown in Finder (its folder elsewhere).
+  download(doc, cx) {
+    cx.spawn(async () => {
+      const r = await exec("sh", ["-c", SAVE, "save", doc.on ?? "", doc.path, `${home()}/Downloads`]).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+      if (r.code !== 0) { notify({ title: `Couldn't download ${base(doc.path)}`, body: (r.stderr || "").trim(), level: "error" }); return; }
+      const saved = r.stdout.trim();
+      if (window()?.platform === "macos") exec("open", ["-R", saved]).catch(() => {});
+      else openExternal(`${home()}/Downloads`).catch(() => {});
+    });
+  }
+
   // A link in a rendered document: a file next to it opens here, the rest outside.
   follow(url, doc, cx) {
     if (/^[a-z][a-z\d+.-]*:/i.test(url) && !/^file:/i.test(url)) { if (!doc.on) openExternal(url).catch(() => {}); return; }
@@ -102,7 +122,8 @@ export default class Viewer extends View {
     }
     const me = panes().find((p) => p.mod === "viewer" && p.tab === this.tab)?.pane;
     cx.spawn(async () => {
-      if (!me || !(await openInViewer({ path, on: doc.on, pane: me }))) { if (!doc.on) openExternal(path).catch(() => {}); }
+      if (me && await openInViewer({ path, on: doc.on, pane: me })) return;
+      if (doc.on) await openRemote(path, doc.on); else openExternal(path).catch(() => {});
     });
   }
 
@@ -127,6 +148,11 @@ export default class Viewer extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); this.close(i, cx); })
             .child(svg("mods/viewer/x.svg").size(12)))))
         .child(div().flex_1())
+        .when(Boolean(doc), (el) => el.child(div().id("viewer-download").w(26).h(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
+          .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(doc.on ? `Download from ${doc.on}` : "Save a copy to Downloads")
+          .on_click((_e, cx) => this.download(doc, cx))
+          .child(svg("mods/viewer/download.svg").size(14))))
         .when(Boolean(doc?.code), (el) => el.child(div().id("viewer-wrap").w(26).h(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
           .when(this.wrapped, (el) => el.bg(t.hover).text_color(t.foreground)).when(!this.wrapped, (el) => el.text_color(t.dim))
           .hover((s) => s.bg(t.hover).text_color(t.foreground))

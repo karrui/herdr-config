@@ -104,12 +104,13 @@ export async function viewable(list, machine = null) {
 }
 
 // Copies files from a machine into a folder here, through herdr-core (byte for byte), and
-// prints "<path there>\t<copy here>" for each one it got (named for the machine and path).
-const FETCH = `
-m="$1"; d="$2"; shift 2; mkdir -p "$d"
+// prints "<path there>\t<copy here>" for each one it got: a folder per machine and path, the
+// file under its own name (what an app that opens it shows).
+export const FETCH = `
+m="$1"; d="$2"; shift 2
 for p in "$@"; do
-  l="$d/$(printf '%s:%s' "$m" "$p" | cksum | cut -d' ' -f1)-$(printf '%s' "\${p##*/}" | tr -c 'A-Za-z0-9._-' '_')"
-  hc exec --on "$m" cat -- "$p" > "$l.part" 2>/dev/null && [ -s "$l.part" ] && mv -f "$l.part" "$l" && printf '%s\\t%s\\n' "$p" "$l" || rm -f "$l.part"
+  f="$d/$(printf '%s:%s' "$m" "$p" | cksum | cut -d' ' -f1)"; l="$f/$(printf '%s' "\${p##*/}" | tr -c 'A-Za-z0-9._ -' '_')"
+  mkdir -p "$f" && hc exec --on "$m" cat -- "$p" > "$l.part" 2>/dev/null && [ -s "$l.part" ] && mv -f "$l.part" "$l" && printf '%s\\t%s\\n' "$p" "$l" || rm -f "$l.part"
 done
 true`;
 

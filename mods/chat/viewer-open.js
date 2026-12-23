@@ -1,4 +1,4 @@
-import { exec as execFile, panes, run, setShared, window } from "herdr";
+import { exec as execFile, panes, run, setShared, window, appHome } from "herdr";
 
 // What the viewer won't show as text: pictures, archives, media, office files. The system app
 // opens those.
@@ -16,6 +16,17 @@ export async function openInViewer({ path, line = null, on = null, pane }) {
   const file = { path, line, on };
   if (panes().some((p) => p.mod === "viewer" && p.tab === tab)) setShared("viewer.open", { tab, file, n: Date.now() });
   else run("pane.split", { direction: "right", pane, mod: "viewer", props: { tab, file } });
+  return true;
+}
+
+// A file on another machine in this computer's app for it: a copy fetched through herdr-core
+// (byte for byte) into a folder of its own, under its own name. False when it can't be had.
+export async function openRemote(path, on) {
+  const dir = `${appHome()}/data/viewer-remote`;
+  const r = await execFile("sh", ["-c", `f="$1/$(printf '%s:%s' "$2" "$3" | cksum | cut -d' ' -f1)"; l="$f/\${3##*/}"
+mkdir -p "$f" && hc exec --on "$2" cat -- "$3" > "$l.part" 2>/dev/null && mv -f "$l.part" "$l" && printf %s "$l" || { rm -f "$l.part"; exit 1; }`, "fetch", dir, on, path]).catch(() => null);
+  if (r?.code !== 0 || !r.stdout) return false;
+  await openExternal(r.stdout).catch(() => {});
   return true;
 }
 

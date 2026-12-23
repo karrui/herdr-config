@@ -1,7 +1,9 @@
 import { exec, home, window } from "herdr";
-import { openInViewer } from "./viewer-open.js";
+import { openInViewer, openRemote } from "./viewer-open.js";
 
-export function codeTarget(link, cwd) {
+// A link's file: { path, line }, or null when it isn't one. `dir`: home there (a chat on another
+// machine passes its own; null leaves ~/ links unresolved).
+export function codeTarget(link, cwd, dir = home()) {
   let value = String(link);
   if (/^file:/i.test(value)) {
     try { const url = new URL(value); if (url.hostname && url.hostname !== "localhost") return null; value = url.pathname + url.hash; } catch { return null; }
@@ -11,7 +13,7 @@ export function codeTarget(link, cwd) {
   const line = Number((anchor || suffix)?.[1]) || null;
   value = value.slice(0, (anchor || suffix)?.index ?? value.length);
   if (!value || value.includes("\0") || value.startsWith("#")) return null;
-  if (value.startsWith("~/")) value = home() + value.slice(1);
+  if (value.startsWith("~/")) { if (!dir) return null; value = dir + value.slice(1); }
   if (!value.startsWith("/")) {
     if (!cwd || (!value.includes("/") && !value.includes("."))) return null;
     value = `${cwd}/${value}`;
@@ -35,6 +37,7 @@ export async function openCodeLink(link, { cwd, machine, pane }) {
   const target = codeTarget(link, cwd);
   if (!target) return external(link);
   if (pane && await openInViewer({ ...target, on: machine, pane })) return;
-  if (machine) throw new Error("Remote files must be opened on their own machine.");
+  // One there the viewer doesn't show (a picture, a PDF): a copy here, in its app.
+  if (machine) { if (await openRemote(target.path, machine)) return; throw new Error(`${target.path} couldn't be copied from ${machine}.`); }
   return external(target.path);
 }

@@ -21,17 +21,22 @@ test('code links resolve relative paths, file URLs, spaces and line references',
 
 test('file and web links use the system opener without starting a review service', async () => {
   const calls = [];
+  let copied = true;
   const { openCodeLink } = load({
     window: () => ({ platform: 'macos' }),
     exec: async (cmd, args) => { calls.push([cmd, Array.from(args)]); return { code: 0 }; },
+    openRemote: async (path, on) => { calls.push(['copy', [path, on]]); return copied; },
   });
   const here = { cwd: '/repo', machine: null };
   await openCodeLink('src/a.ts#L23', here);
   await openCodeLink('https://example.com', here);
   assert.deepEqual(calls, [['open', ['/repo/src/a.ts']], ['open', ['https://example.com']]]);
-  await assert.rejects(openCodeLink('src/a.ts', { ...here, machine: 'vps' }), /own machine/);
+  await openCodeLink('src/a.pdf', { ...here, machine: 'vps' });
+  assert.deepEqual(calls.at(-1), ['copy', ['/repo/src/a.pdf', 'vps']], 'a file on another machine opens as a copy here');
+  copied = false;
+  await assert.rejects(openCodeLink('src/a.pdf', { ...here, machine: 'vps' }), /couldn't be copied from vps/);
   await assert.rejects(openCodeLink('javascript:alert(1)', here), /cannot be opened/);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 4);
 });
 
 test('a text file opens in its tab\'s viewer: split off at first, then sent to it; the rest falls back', async () => {
@@ -62,4 +67,27 @@ test('a text file opens in its tab\'s viewer: split off at first, then sent to i
   await openCodeLink('shot.png', { cwd: '/repo', machine: null, pane: 'p1' });
   assert.deepEqual(viewed, ['/repo/src/a.ts', '/repo/shot.png']);
   assert.deepEqual(calls, [['open', ['/repo/shot.png']]]);
+});
+
+test('a remote chat links its files to copies here, fetched from that machine', async () => {
+  const { codeTarget } = load();
+  const src = fs.readFileSync(`${__dirname}/../mods/chat/remote-files.js`, 'utf8').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+  const calls = [];
+  const run = async (cmd, args, opts) => {
+    calls.push([cmd, Array.from(args), opts?.on ?? null]);
+    if (opts?.on) return { code: 0, stdout: '/home/dev' };
+    const paths = Array.from(args).slice(5);
+    return { code: 0, stdout: paths.filter(p => !p.includes('missing')).map(p => `${p}\t/app/remote/1/${p.split('/').pop()}`).join('\n') };
+  };
+  const { RemoteFiles } = vm.runInNewContext(`${src}\n;({RemoteFiles})`, { codeTarget, run, appHome: () => '/app', FETCH: 'fetch', Date });
+  const files = new RemoteFiles('vps');
+  const text = 'See [spec](docs/spec.md#L3), [notes](~/notes.md), [gone](/w/missing.md), [web](https://x.dev) and `[code](a.md)`.';
+  assert.equal(files.links(text, '/w/repo'), text, 'nothing changes before its home is known');
+  assert.equal(await files.fetch(), true);
+  assert.equal(files.links(text, '/w/repo'), text);
+  await files.fetch();
+  assert.deepEqual(calls.at(-1)[1].slice(3), ['vps', '/app/data/chat-attach/remote', '/w/repo/docs/spec.md', '/home/dev/notes.md', '/w/missing.md']);
+  assert.equal(files.links(text, '/w/repo'),
+    'See [spec](</app/remote/1/spec.md>), [notes](</app/remote/1/notes.md>), [gone](/w/missing.md), [web](https://x.dev) and `[code](a.md)`.');
+  assert.equal(files.want.size, 0, 'fresh copies are not fetched again');
 });

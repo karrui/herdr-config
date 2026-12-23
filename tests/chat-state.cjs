@@ -785,3 +785,11 @@ test('a tool result that only quotes the chat-instead denial is not your message
   conv.claude(line(true, "The person didn't use the card and wrote in the chat instead: use the admin role"), 1);
   assert.equal(JSON.stringify(conv.items.filter((x) => x.kind === 'user').map((x) => x.text)), '["use the admin role"]');
 });
+
+test('a remote chat rewrites its links without touching the files attached to its box', () => {
+  const { RemoteFiles } = load('mods/chat/remote-files.js', ['RemoteFiles'], { appHome: () => '/app', codeTarget: () => null });
+  const { Chat } = load('mods/chat/main.js', ['Chat'], { RemoteFiles, terminals: () => [] });
+  const view = Object.assign(Object.create(Chat.prototype), { machine: 'vps', files: [{ path: '/a.png', image: true }], finding: false, findQuery: () => '' });
+  assert.equal(view.findMark('See [a](/w/a.md)'), 'See [a](/w/a.md)');
+  assert.equal(view.files.length, 1); assert.ok(view.remoteFiles instanceof RemoteFiles);
+});

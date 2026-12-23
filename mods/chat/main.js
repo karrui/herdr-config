@@ -23,6 +23,7 @@ import { agents, panes, terminals, spaces, inRender } from "./live.js";
 import { subagentContext, subagentPanel } from "./subagents.js";
 import { storedTerminals, descendantTerminals, withLineage, conversationTitle } from "./lineage.js";
 import { openCodeLink } from "./links.js";
+import { RemoteFiles } from "./remote-files.js";
 import * as fs from "fs/promises";
 import { FIND, LOG, EVENTS, MAIN_ROLLOUT, Conversation, Live, records, eventLines, resultText, summary, excerpt, names } from "./log.js";
 import { words } from "./asks.js";
@@ -406,6 +407,8 @@ export default class Chat extends View {
     if (this.addr || this.transcript) cx.spawn(async (cx) => this.follow(cx));
     // The list drew nothing while it has rows (scrolled past its end, a height gone wrong):
     // forget the heights and go to the newest again. Checked rarely; redraws only then.
+    // Copies of the remote files its links name (localLinks()), drawn once they arrive.
+    cx.timer.every(1000, (cx) => { const f = this.remoteFiles; if (f?.want.size && !f.busy) cx.spawn(async (cx) => { if (await f.fetch()) cx.notify(); }); });
     cx.timer.every(1500, (cx) => {
       if (!this.blank) return;
       this.blank = false;
@@ -1480,6 +1483,7 @@ export default class Chat extends View {
   }
 
   findMark(text) {
+    text = this.localLinks(text);
     const q = this.findQuery();
     if (!q || /[*_`\[\]\\]/.test(q)) return text;
     const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
@@ -2353,9 +2357,22 @@ export default class Chat extends View {
     }
   }
 
-  openLink(url, cx) {
+  // The folder its agent is in, which a relative link starts from.
+  linkCwd() {
     const owner = this.t ?? terminals().find(t => t.address === this.eventTerminal);
-    const context = { cwd: owner?.foreground?.cwd ?? owner?.cwd, machine: this.machine, pane: this.myPane(),
+    return owner?.foreground?.cwd ?? owner?.cwd;
+  }
+
+  // An agent on another machine: its messages' links to files there point at copies here
+  // (remote-files.js), so they open as a link to a file here does.
+  localLinks(text) {
+    if (!this.machine) return text;
+    if (this.remoteFiles?.machine !== this.machine) this.remoteFiles = new RemoteFiles(this.machine);
+    return this.remoteFiles.links(text, this.linkCwd());
+  }
+
+  openLink(url, cx) {
+    const context = { cwd: this.linkCwd(), machine: this.machine, pane: this.myPane(),
       tab: panes().find(p => p.pane === this.myPane())?.tab ?? focused()?.tab };
     cx.spawn(async () => {
       try { await openCodeLink(url, context); }

@@ -9,6 +9,7 @@ What you get:
 - **Worktree spaces.** A new space can be its own git worktree, with your repo's setup run before the agent starts and its teardown run before the space closes.
 - **Changes panel.** The original Git diff panel, with accurate added/deleted line counts, wrapped lines and an Open in… menu.
 - **Linear and GitHub at a glance.** The branch's Linear ticket in a panel, and each space's pull request and CI state in the sidebar.
+- **A parking lot.** Questions and todos agents leave for you, from every space, to answer when you're back.
 - **A usage footer.** Context, 5-hour and weekly usage for the focused agent, and what the sandbox blocked.
 
 It only works on macOS, because the sandbox uses `sandbox-exec`.
@@ -293,6 +294,21 @@ Click it to open its chat in a dialog, with Chat | Terminal (the terminal opens 
 An agent in Herdr is told to start another CLI agent this way, as a real agent through `agent/launch`, rather than headless (`codex exec`, `claude -p`), so it can be watched, followed up with `hc send`, and stopped.
 Shepherdr's tasks, assistants and voice aren't included.
 
+### Parking lot
+
+Agents leave you questions that don't block them, and todos only you can do, with `herdr-park`.
+They do it on their own (`agent/instructions.md`), and when you ask them to park something.
+The **P** button in the tab bar counts what's waiting and opens the panel, which lists every space's and machine's items, grouped by space.
+
+- **Reply** goes to the agent that parked the item, or to the one that started it when that has ended, and closes the item.
+- With no agent left, your reply is kept on the item. **Resume** opens its Claude Code or Codex session again, sandboxed, with your reply as the next message.
+  An Antigravity session can't be resumed from here.
+- **Done** ticks an item off. The panel's **Done** button lists those of the last 14 days, and **Reopen** brings one back with your reply as a draft.
+
+New items show within 10 seconds while the window is in front.
+Each machine keeps its own in `~/.herdr/parked`.
+If you installed before this was added, add `rw ~/.herdr/parked` to your sandbox allow list, and restart sandboxed agents.
+
 ### Remote chat agents
 
 Transcript lookup, live events, questions, approval responses, native child navigation, forks and provider restarts run on the agent's machine.
@@ -315,7 +331,7 @@ Install the runtime from this checkout (replace `YOUR_HOST` with its SSH destina
 ./install.sh --remote YOUR_HOST
 ```
 
-It copies `agent/`, the chat's remote scripts and the `herdr-artifact` CLI, and adds the chat's hooks to that machine's `~/.claude/settings.json` (the previous one kept as `settings.json~`). Restart the remote agents afterwards; start them from Herdr's + menu, so they get Herdr's instructions too.
+It copies `agent/`, the chat's remote scripts and the `herdr-artifact` and `herdr-park` CLIs, and adds the chat's hooks to that machine's `~/.claude/settings.json` (the previous one kept as `settings.json~`). Restart the remote agents afterwards; start them from Herdr's + menu, so they get Herdr's instructions too.
 
 Codex plugins have their own requirements. The Pets plugin's bundled scripts need Python 3.10 or newer and Pillow; Amazon Linux's default Python 3.9 is insufficient. Install `python3.11 python3.11-pip`, create a user virtual environment and install Pillow there; run those scripts with that environment's Python. Sites uses Node and the project's package manager. Pages, plugin management, templates and the OGP gateway have no additional local runtime dependency in their installed manifests; connected services still need account authorization.
 
@@ -371,6 +387,7 @@ To restore a file the install replaced, rename its `<file>~` copy back.
 | `mods/pane-sandbox` | Herdr's pane header, with Run for the `!` commands Claude Code asks you to run, and Chat \| Terminal. |
 | `mods/chat`, `chat-image`, `chat-models`, `chat-react` | The chat view (from Shepherdr): its image viewer, model picker and reactions. |
 | `mods/artifacts` | The Artifacts panel, the approval dialog and `herdr-artifact` (from Shepherdr). |
+| `mods/parking` | The Parking lot panel and `herdr-park`; `mods/tabs-sandbox/parking.js` reads the items. |
 | `mods/viewer` | Text files in a pane beside the terminals, a tab per file: chat file links and Cmd-clicked terminal paths open there. |
 | `mods/brand-sandbox` | The sidebar's top bar: only search. |
 | `mods/agents-sandbox`, `new-menu-sandbox`, `status-sandbox`, `sandbox-lists` | Herdr's agents list, + menu, status bar and a sandbox lists editor, adapted to the sandbox. |

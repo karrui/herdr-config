@@ -161,6 +161,11 @@
                       }
                     },
                     {
+                      "id": "parking",
+                      "type": "block",
+                      "content": { "mod": "parking" }
+                    },
+                    {
                       "id": "subagents",
                       "type": "block",
                       "content": { "mod": "chat", "props": { "view": "subagents" } }

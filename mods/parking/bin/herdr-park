@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""herdr-park: leave the person an open question or a todo, for when they're back.
+
+Items are kept in ~/.herdr/parked/parked.json on the machine the agent runs on. Herdr's Parking
+lot panel (mods/parking) shows every machine's, and makes its own changes (reply, reopen)
+through this command too, so every write holds one lock and replaces the file in one move.
+"""
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+
+STORE = os.path.join(os.path.expanduser("~"), ".herdr", "parked")
+FILE = os.path.join(STORE, "parked.json")
+KEEP_DONE = 14 * 86400 * 1000
+MAX_TEXT, MAX_DETAIL = 1000, 8000
+
+
+class Fail(Exception):
+    pass
+
+
+def now():
+    return int(time.time() * 1000)
+
+
+@contextlib.contextmanager
+def store(write=True):
+    """The items, locked; what's left in the list is saved when `write`."""
+    try:
+        os.makedirs(STORE, exist_ok=True)
+        lock = open(os.path.join(STORE, ".lock"), "a")
+    except PermissionError:
+        raise Fail(f"Can't write {STORE} from the sandbox. The user can allow it: a line `rw ~/.herdr/parked` in Herdr's sandbox list, then restart the agent.")
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        try:
+            with open(FILE) as f:
+                items = json.load(f)["items"]
+        except FileNotFoundError:
+            items = []
+        except (ValueError, KeyError, TypeError):
+            raise Fail(f"{FILE} isn't valid. Fix it or move it away first.")
+        yield items
+        if not write:
+            return
+        items = [x for x in items if not x.get("done_at") or x["done_at"] > now() - KEEP_DONE]
+        fd, tmp = tempfile.mkstemp(dir=STORE, prefix=".tmp-")
+        with os.fdopen(fd, "w") as f:
+            json.dump({"items": items}, f, indent=1)
+        os.replace(tmp, FILE)
+
+
+def find(items, ref):
+    for x in items:
+        if x["id"] == ref:
+            return x
+    raise Fail(f"No parked item {ref!r}. `herdr-park list --all` shows them.")
+
+
+def words(s, most):
+    """Text without control characters: it is shown, and pasted into a terminal with the reply."""
+    s = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", s.replace("\r\n", "\n")).strip()
+    if len(s) > most:
+        raise Fail(f"Too long: {len(s)} characters, at most {most}. Put the rest in --detail or a file.")
+    return s
+
+
+def repo(path):
+    """The repo a folder is in (a linked worktree counts as its main checkout), else the folder."""
+    r = subprocess.run(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    common = r.stdout.strip()
+    return common[:-5] if r.returncode == 0 and common.endswith("/.git") else common or os.path.realpath(path)
+
+
+def terminal(address):
+    try:
+        r = subprocess.run(["hc", "get", address, "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           universal_newlines=True, timeout=10)
+        return json.loads(r.stdout) if r.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+
+
+def me():
+    """Who is parking: its terminal, then the agents that started it, up to the first one (a
+    reply goes to the nearest still there), its space's name, and the session to resume."""
+    chain, space, own, address = [], None, None, os.environ.get("HC_TERMINAL_ID")
+    while address and len(chain) < 8 and address not in [c["terminal"] for c in chain]:
+        t = terminal(address)
+        labels = t.get("labels") or {}
+        own = own or t
+        # The chat pane outlives a restart, which gives the agent a new terminal.
+        chain.append({"terminal": address, "chat": labels.get("herdr.chat")})
+        space = space or (labels.get("where") or "").rpartition(" / ")[0]
+        address = t.get("parent")
+    own = own or {}
+    env = os.environ.get
+    app = (own.get("status") or {}).get("app")
+    # By the agent's own variable: one it started inherits the other's too.
+    session = {"claude-code": env("CLAUDE_CODE_SESSION_ID"), "codex": env("CODEX_THREAD_ID")}.get(app)
+    cwd = (own.get("foreground") or {}).get("cwd") or os.getcwd()
+    return {"chain": chain, "space": space or None, "name": own.get("name"), "app": app, "session": session, "cwd": cwd}
+
+
+def cmd_add(o):
+    text = words(o.text, MAX_TEXT)
+    if not text:
+        raise Fail("Nothing to park: say what the question or todo is.")
+    item = {"id": "p" + secrets.token_hex(3), "kind": o.cmd, "text": text, "detail": words(o.detail or "", MAX_DETAIL),
+            "at": now(), "repo": repo(os.getcwd()), **me()}
+    with store() as items:
+        same = next((x for x in items if not x.get("done_at") and x["text"] == text and x["repo"] == item["repo"]), None)
+        if same:
+            return same, f"Already parked as {same['id']}."
+        items.append(item)
+    return item, f"Parked as {item['id']}. The user sees it in Herdr's Parking lot."
+
+
+def cmd_list(o):
+    here = repo(os.getcwd())
+    with store(write=False) as items:
+        shown = [x for x in items if not x.get("done_at") and (o.all or x["repo"] == here)]
+    lines = []
+    for x in shown:
+        lines.append(f"{x['id']}  {x['kind']}  {x['text']}" + (f"  ({x['repo']})" if o.all else ""))
+        if x.get("reply"):
+            lines.append(f"    The user replied: {x['reply']}")
+    return shown, "\n".join(lines) or "Nothing parked" + ("." if o.all else " in this repo. --all shows the rest.")
+
+
+def cmd_done(o):
+    with store() as items:
+        for x in [find(items, i) for i in o.ids]:
+            x["done_at"] = x.get("done_at") or now()
+    return {"ok": True}, "Done."
+
+
+# The panel's: a reply is saved before it is sent, so one that can't be delivered isn't lost.
+def cmd_reply(o):
+    with store() as items:
+        find(items, o.id).update(reply=o.text, replied_at=now())
+    return {"ok": True}, "Saved."
+
+
+def cmd_sent(o):
+    with store() as items:
+        find(items, o.id).update(sent_at=now(), done_at=now())
+    return {"ok": True}, "Done."
+
+
+def cmd_reopen(o):
+    with store() as items:
+        x = find(items, o.id)
+        for k in ("done_at", "sent_at", "reply", "replied_at"):
+            x.pop(k, None)
+    return {"ok": True}, "Reopened."
+
+
+def main():
+    p = argparse.ArgumentParser(prog="herdr-park", description="Leave the user an open question or a todo for later, in Herdr's Parking lot.")
+    out = argparse.ArgumentParser(add_help=False)
+    out.add_argument("--json", action="store_true", help="JSON output")
+    sub = p.add_subparsers(dest="cmd", metavar="<command>")
+    sub.required = True
+    for kind, about in (("question", "park a question that doesn't block you"), ("todo", "park something the user should do or decide on later")):
+        s = sub.add_parser(kind, parents=[out], help=about)
+        s.add_argument("text", help="one or two sentences that make sense days later, without this conversation")
+        s.add_argument("--detail", help="Markdown: the options, what you did meanwhile, links, file paths")
+        s.set_defaults(run=cmd_add)
+    s = sub.add_parser("list", parents=[out], help="open items in this repo")
+    s.add_argument("--all", action="store_true", help="every repo's")
+    s.set_defaults(run=cmd_list)
+    s = sub.add_parser("done", parents=[out], help="close items that are settled")
+    s.add_argument("ids", nargs="+", metavar="id")
+    s.set_defaults(run=cmd_done)
+    s = sub.add_parser("reply", parents=[out], help="(the panel) save the user's reply")
+    s.add_argument("id")
+    s.add_argument("--text", required=True)
+    s.set_defaults(run=cmd_reply)
+    for name, run, about in (("sent", cmd_sent, "(the panel) the reply reached an agent"), ("reopen", cmd_reopen, "(the panel) open a closed item again")):
+        s = sub.add_parser(name, parents=[out], help=about)
+        s.add_argument("id")
+        s.set_defaults(run=run)
+    o = p.parse_args()
+    try:
+        data, said = o.run(o)
+    except Fail as e:
+        print(json.dumps({"error": str(e)}) if o.json else f"herdr-park: {e}", file=sys.stdout if o.json else sys.stderr)
+        return 1
+    print(json.dumps(data) if o.json else said)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,4 +1,4 @@
-// Shared by chat, new-menu-sandbox and space-folders; keep the copies alike.
+// Shared by chat, new-menu-sandbox, parking and space-folders; keep the copies alike.
 import { exec, knownAgents } from "herdr";
 
 // Resolve our launcher on the agent's host; seatbelt is macOS-only.

@@ -225,12 +225,12 @@ test('tab bar renders while resources, change counts and tickets are still loadi
   const { Tabs } = load('mods/tabs-sandbox/main.js', ['Tabs'], {
     theme: () => ({}), spaces: () => [{ active: true, tabs: [] }],
     chatAgents: () => [], panes: () => [], layout: () => null, window: () => null, shared: () => null,
-    linearLocation: () => ({}),
+    linearLocation: () => ({}), waiting: () => 3,
     div: () => element, h_flex: () => element, svg: () => element,
   });
   const view = Object.assign(Object.create(Tabs.prototype), {
     resources: {}, ticket: {}, changes: {}, spaceFolder: () => ({ id: 'new-folder' }),
-    countResources() {}, findLinear() {}, syncPanel() {}, linearPlace: () => null,
+    countResources() {}, findLinear() {}, readParking() {}, syncPanel() {}, linearPlace: () => null,
   });
   view.render({});
 });

@@ -18,13 +18,14 @@ merge_hooks() {
 # agents), and the chat's hooks in that machine's Claude Code settings.
 if [ "${1:-}" = --remote ]; then
   host="${2:?Usage: install.sh --remote <ssh host>}"
-  ssh -n "$host" 'mkdir -p ~/.config/herdr-app/mods/chat ~/.config/herdr-app/mods/artifacts/bin ~/.config/herdr-app/agent/agy-workspace/.agents/plugins/herdr/rules ~/.local/bin'
+  ssh -n "$host" 'mkdir -p ~/.config/herdr-app/mods/chat ~/.config/herdr-app/mods/artifacts/bin ~/.config/herdr-app/mods/parking/bin ~/.config/herdr-app/agent/agy-workspace/.agents/plugins/herdr/rules ~/.local/bin'
   rsync -rlptb agent "$host:.config/herdr-app/"
   rsync -rlptb mods/chat/{session.mjs,codex-tap.mjs,event-hook.sh,ask-hook.sh,restart.sh} "$host:.config/herdr-app/mods/chat/"
   rsync -rlptb mods/artifacts/{ARTIFACTS.md,markup.js} "$host:.config/herdr-app/mods/artifacts/"
   rsync -rlptb mods/artifacts/bin/herdr-artifact "$host:.config/herdr-app/mods/artifacts/bin/"
+  rsync -rlptb mods/parking/bin/herdr-park "$host:.config/herdr-app/mods/parking/bin/"
   rsync -rlpt agent/instructions.md "$host:.config/herdr-app/agent/agy-workspace/.agents/plugins/herdr/rules/AGENTS.md"
-  ssh -n "$host" 'ln -sfn ~/.config/herdr-app/mods/artifacts/bin/herdr-artifact ~/.local/bin/herdr-artifact'
+  ssh -n "$host" 'ln -sfn ~/.config/herdr-app/mods/artifacts/bin/herdr-artifact ~/.local/bin/herdr-artifact; ln -sfn ~/.config/herdr-app/mods/parking/bin/herdr-park ~/.local/bin/herdr-park'
   if ssh -n "$host" '[ -d ~/.claude ]'; then
     # ssh -n: an ssh reading stdin would swallow the settings piped to jq.
     hooks="$(ssh -n "$host" '~/.config/herdr-app/agent/claude-hooks')"
@@ -49,8 +50,9 @@ for list in allow deny; do
 done
 # agy skips a rule that's a link, so its plugin gets Herdr's instructions as a copy (agent/launch).
 mkdir -p "$app/agent/agy-workspace/.agents/plugins/herdr/rules" && cp agent/instructions.md "$app/agent/agy-workspace/.agents/plugins/herdr/rules/AGENTS.md"
-# herdr-artifact on the PATH, for agents (agent/instructions.md): the artifacts mod's.
+# herdr-artifact and herdr-park on the PATH, for agents (agent/instructions.md): their mods'.
 mkdir -p "$HOME/.local/bin" && ln -sfn "$app/mods/artifacts/bin/herdr-artifact" "$HOME/.local/bin/herdr-artifact"
+ln -sfn "$app/mods/parking/bin/herdr-park" "$HOME/.local/bin/herdr-park"
 # The chat's hooks in Claude Code's own settings, for a `claude` typed in a Herdr terminal
 # (agent/claude-hooks).
 claude_settings="$HOME/.claude/settings.json"

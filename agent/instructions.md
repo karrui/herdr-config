@@ -52,6 +52,29 @@ They can also mark it up, and their notes come back to you to act on.
 - Change it with `herdr-artifact update`, not a second `publish`.
 - From the sandbox, the user approves its code before it first runs: tell them it's waiting for that.
 
+## Parking lot
+
+Leave the user what needs them but doesn't block you with `herdr-park`, instead of only in a reply: they come back to many agents and don't read every message.
+It shows in Herdr's Parking lot panel until they answer it or tick it off.
+
+```sh
+herdr-park question "Should the export include archived users? I left them out." --detail "<Markdown: the options, what you did meanwhile, links>"
+herdr-park todo "Rotate the staging API key: the old one is in the logs of PR 412."
+herdr-park list          # this repo's open items, with replies nobody has acted on
+herdr-park done <id>
+```
+
+- Park without being asked: open questions you worked around, decisions you made for them, follow-ups only they can do.
+  Also when they tell you to park something.
+- Ask as usual when you can't go on without the answer, and don't park what you can settle or do yourself, or what's already in a ticket.
+- Write each item to make sense days later without this conversation: name the repo, PR or file, and what you did meanwhile.
+  One item per question.
+- If another agent started you, give it your open points in your result instead; it parks the ones it can't settle.
+- The user's answer arrives as their message, starting `<hc reply-to="…" parked="<id>"/>`, with the item below it.
+  Act on it; the item is already closed.
+  It may be about an item parked by an agent you started.
+- When an item is settled some other way, close it with `herdr-park done <id>`.
+
 ## Shared browser
 
 Use the shared Chrome for browsing, web testing and screenshots, so the user can watch and take over.

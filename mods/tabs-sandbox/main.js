@@ -7,6 +7,7 @@ import { KEY_CHANGED, LINKS, linearLocation, readKey, findTicket } from "./linea
 import { chatAgents, tabStatus } from "./parked.js";
 import { worktreeExec } from "./worktree-runtime.js";
 import { readCounts } from "./git.js";
+import { CHANGED as PARKING_CHANGED, readParked, waiting } from "./parking.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -29,6 +30,7 @@ export default class Tabs extends View {
     cx.timer.every(15000, (cx) => { if (window()?.active) this.countResources(cx, true); });
     cx.timer.every(10000, (cx) => { if (window()?.active) this.countChanges(cx, true); });
     cx.timer.every(300000, (cx) => { if (window()?.active) this.findLinear(cx, true); });
+    cx.timer.every(10000, (cx) => { if (window()?.active) this.readParking(cx, true); });
     // "tabs-sandbox.close" in keys.json (cmd-w); "tabs-sandbox.closeConfirmed" from its dialog.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -136,6 +138,11 @@ export default class Tabs extends View {
     });
   }
 
+  // Asked again when the panel changed an item, and every 10 seconds while the window is in front.
+  readParking(cx, force = false) {
+    this.look("parking", String(shared(PARKING_CHANGED) ?? 0), force, cx, readParked);
+  }
+
   // A worktree space's last tab closes the space through the worktree dialog, so the
   // repo's teardown runs before it goes (worktree-hooks); any other tab as usual.
   // Closing `space`'s last tab here opens the worktree close dialog (closeTab()).
@@ -192,8 +199,9 @@ export default class Tabs extends View {
     this.countResources(cx, false, place);
     this.countChanges(cx, false, where);
     this.findLinear(cx, false, where);
+    this.readParking(cx);
     const res = place ? this.resources[place.id] : null;
-    const changes = this.changes[JSON.stringify(where)];
+    const changes = this.changes[JSON.stringify(where)], parked = waiting();
     const shown = space?.tabs ?? [];
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -225,8 +233,8 @@ export default class Tabs extends View {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    // Linear and Artifacts aren't Herdr's panels, so the welcome's choice never lists them.
-    const enabled = [...(shared("workspace.panels") ?? ["files"]).filter(id => id !== "review"), "changes", "graph", "linear", "artifacts", "subagents"];
+    // The ones added here aren't Herdr's panels, so the welcome's choice never lists them.
+    const enabled = [...(shared("workspace.panels") ?? ["files"]).filter(id => id !== "review"), "changes", "graph", "linear", "artifacts", "parking", "subagents"];
     this.syncPanel(space, panel, body, enabled);
     const panelButton = (id, label, icon, tip, menu) => {
       const on = panel && !panel.hidden && body?.active === id;
@@ -271,6 +279,8 @@ export default class Tabs extends View {
       })())
       // What agents made to show you (herdr-artifact): reports, boards, forms.
       .child(panelButton("artifacts", null, "mods/artifacts/artifacts.svg", "Artifacts"))
+      // Questions and todos agents left for you (herdr-park), and how many wait.
+      .child(panelButton("parking", parked ? String(parked) : null, "mods/parking/parking.svg", parked ? `Parking lot: ${parked} waiting on you` : "Parking lot"))
       .child(panelButton("subagents", null, "mods/chat/subagents.svg", "Subagents"))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-sandbox/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs-sandbox/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))

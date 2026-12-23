@@ -19,6 +19,8 @@ rw ~/Library/Keychains
 
 # Artifacts agents publish (herdr-artifact); they run only once you approve them
 rw ~/.herdr/artifacts
+# Questions and todos they leave you (herdr-park)
+rw ~/.herdr/parked
 
 # Tools and caches
 ro ~/.local/share

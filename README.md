@@ -338,6 +338,11 @@ Codex plugins have their own requirements. The Pets plugin's bundled scripts nee
 The + menu, folder/worktree popup and model picker resolve the launcher and installed CLIs in the remote user's home. On Linux they use the CLI's own configured sandbox and approval policy, without the macOS seatbelt override.
 Human chat input runs `hc send` on the destination machine, preserving it as user input; cross-machine core forwarding would wrap even the desktop caller as another agent. Actual agent-to-agent messages retain their attribution.
 Start a new agent after updating runtime files to enable new hook registrations and the JavaScript tap. Existing conversations remain readable.
+
+On Linux, `agent/launch` puts each agent and everything it starts in a systemd user service of its own (`herdr-agent-<terminal>-<pid>`), limited to 50% of the machine's RAM plus swap worth 15% of it.
+At the limit the kernel normally kills one large process and the agent carries on; if `systemd-oomd` steps in, it ends that agent only.
+Containers aren't counted, as Podman runs them in cgroups of their own.
+`systemd-cgtop` shows each agent's memory, and `journalctl --user -g OOM` what was killed.
 Remote readers are sent with each request, so the remote host does not need the native UI mods.
 
 Remote spaces stay visible in the sidebar even without agents or terminals; inactivity does not fold them away. Folder and machine disclosure arrows still work. A chat-only space keeps the parked terminal's live folder for its PR badge and worktree dialogs.

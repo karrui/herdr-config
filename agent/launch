@@ -16,6 +16,21 @@ if ! command -v node >/dev/null; then
   [ -n "$path" ] && export PATH="$path"
 fi
 
+# On Linux, each agent and what it starts gets a cgroup of its own, with a memory limit. In Herdr
+# core's shared one, a kill by systemd-oomd ends every agent on the machine, not the one using
+# the memory. At the limit the kernel normally kills one large process (a test run, a compiler)
+# and the agent goes on. That takes a service: systemd 252 ends a whole scope when one of its
+# processes is killed so. The service only runs tail, until this process ends; the agent moves in.
+# Percentages are of the machine's RAM. Without a systemd user manager the agent starts as before.
+if [ "$(uname -s)" = Linux ] && command -v systemd-run >/dev/null; then
+  unit="herdr-agent-${HC_TERMINAL_ID:-shell}-$$"
+  if systemd-run --user --quiet --collect --unit="$unit" -p OOMPolicy=continue -p KillMode=process \
+    -p MemoryMax=50% -p MemorySwapMax=15% tail --pid=$$ -f /dev/null 2>/dev/null; then
+    { echo $$ > "${HERDR_CGROUP_ROOT:-/sys/fs/cgroup}$(systemctl --user show -P ControlGroup "$unit")/cgroup.procs"; } 2>/dev/null ||
+      echo "launch: couldn't move into $unit, so this agent has no memory limit of its own." >&2
+  fi
+fi
+
 case "$program" in
   # Herdr draws Kitty images, but answers Claude Code's check for them out of order
   # (the end-of-replies answer comes first), so Claude Code would turn pictures off.
